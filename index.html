@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>N1TR0 YouTube lite</title>
+<style>
+  html, body { margin:0; width:100%; height:100%; background:#0f0f0f; overflow:hidden; }
+  #splash { position:absolute; left:0; top:0; right:0; bottom:0; display:flex; flex-direction:column;
+            align-items:center; justify-content:center; font-family:Roboto, Arial, sans-serif; color:#f1f1f1; }
+  #logo { width:150px; height:104px; border-radius:28px; background:#ff0033; position:relative; margin-bottom:34px; }
+  #logo:after { content:''; position:absolute; left:58px; top:30px; border-style:solid; border-width:22px 0 22px 40px;
+                border-color:transparent transparent transparent #fff; }
+  #title { font-size:46px; font-weight:bold; letter-spacing:1px; }
+  #title span { color:#8ef7c9; }
+  #status { margin-top:22px; font-size:26px; color:#aaa; text-align:center; line-height:1.5; max-width:1400px; }
+  #status.err { color:#ff6b6b; }
+  #probe { margin-top:26px; font:22px/1.5 monospace; color:#ddd; white-space:pre; text-align:left; }
+  #probe .ok { color:#5f5; } #probe .no { color:#f77; }
+</style>
+</head>
+<body>
+<div id="splash">
+  <div id="logo"></div>
+  <div id="title">YouTube <span>lite</span></div>
+  <div id="status">YouTube wird geladen ...</div>
+  <div id="probe"></div>
+</div>
+<script>
+/* N1TR0 YouTube lite Standalone v0.5 (Relay, schneller Start) - Starter (ES5, VIDAA U4)
+ * Holt youtube.com/tv DIREKT vom TV (nur als installierte App erlaubt),
+ * baut Bootstrap + Werbeblocker + HistoryBridge ein und startet die echte YouTube-TV-Oberflaeche.
+ */
+(function () {
+  'use strict';
+  var VERSION = '0.5';
+  var YT = 'https://www.youtube.com';
+  var statusEl = document.getElementById('status');
+  var search = window.location.search || '';
+  var debug = /[?&]debug=1(&|$)/.test(search);
+  var perf = /[?&]n1trodebug=1(&|$)/.test(search);
+  var base = window.location.href.replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
+  var tries = 0;
+
+  function setStatus(text, isErr) {
+    statusEl.className = isErr ? 'err' : '';
+    statusEl.innerHTML = text;
+  }
+
+  var strategy = {}, strategyName = '-';
+  function patchHtml(html) {
+    // Relative YouTube-Pfade (/s/..., /youtubei/...) auf youtube.com umbiegen
+    html = html.replace(/(\s(?:src|href|action))="\/(?!\/)/g, '$1="' + YT + '/');
+    var v = '?v=' + VERSION;
+    var head =
+      '<meta id="app-viewport" name="viewport" content="width=1920, height=1080, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />' +
+      '<style>yt-debug-watermark, [idomkey="lazy-debug-watermark"] { display: none !important; }</style>' +
+      (strategy.noReferrer ? '<meta name="referrer" content="no-referrer">' : '') +
+      '<script>window.__N1TR0_CFG__=' + JSON.stringify({ debug: debug, version: VERSION, strategy: strategy, strategyName: strategyName }) + ';<\/script>' +
+      '<script src="' + base + 'boot.js' + v + '"><\/script>';
+    var tail =
+      '<script src="' + base + 'userScript.js' + v + '"><\/script>' +
+      (perf ? '<script src="' + base + 'n1tro_lite_perf.js' + v + '"><\/script>' : '');
+    if (html.indexOf('<head>') !== -1) html = html.replace('<head>', '<head>' + head);
+    else html = head + html;
+    if (html.indexOf('</body>') !== -1) html = html.replace('</body>', tail + '</body>');
+    else html += tail;
+    return html;
+  }
+
+  function start(html) {
+    setStatus('YouTube wird gestartet ...');
+    var page = patchHtml(html);
+    setTimeout(function () {
+      document.open();
+      document.write(page);
+      document.close();
+    }, 50);
+  }
+
+
+  // ---------- Selbsttest: welche Anfrage-Variante akzeptiert YouTube? ----------
+  var probeEl = document.getElementById('probe');
+  function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+  function errText(status, text) {
+    if (status >= 200 && status < 300) return 'OK';
+    if (!status) return 'blockiert (keine Antwort)';
+    try {
+      var j = JSON.parse(text), e = j.error || {};
+      var reason = '';
+      if (e.details) for (var i = 0; i < e.details.length; i++) if (e.details[i].reason) reason = e.details[i].reason;
+      if (!reason && e.errors && e.errors[0]) reason = e.errors[0].reason || '';
+      return (e.message || e.status || '').slice(0, 70) + (reason ? ' [' + reason + ']' : '');
+    } catch (err) { return String(text || '').replace(/\s+/g, ' ').slice(0, 70); }
+  }
+  function probe(html) {
+    var key = (/"INNERTUBE_API_KEY":"([^"]+)"/.exec(html) || [])[1] || '';
+    var ver = (/"INNERTUBE_CLIENT_VERSION":"([^"]+)"/.exec(html) || [])[1] || '7.20261202.16.00';
+    var visitor = (/"VISITOR_DATA":"([^"]+)"/.exec(html) || [])[1] || '';
+    var body = JSON.stringify({ context: { client: { clientName: 'TVHTML5', clientVersion: ver, hl: 'de', gl: 'DE', visitorData: visitor } }, browseId: 'FEwhat_to_watch' });
+    var api = YT + '/youtubei/v1/browse?prettyPrint=false';
+    var variants = [
+      { name: 'direkt (Info, 403 erwartet)', url: api + '&key=' + key, info: true },
+      { name: 'Relay mit Key', url: api + '&key=' + key, iframe: true, s: {} },
+      { name: 'Relay ohne Key', url: api, iframe: true, s: { stripKey: true } }
+    ];
+    var lines = [], idx = 0, chosen = null;
+    setStatus('Selbsttest: welche Verbindung akzeptiert YouTube?');
+    function show() { probeEl.innerHTML = lines.join('\n'); }
+    function next() {
+      if (idx >= variants.length) return done();
+      var v = variants[idx++];
+      lines.push(esc(v.name) + ': ...'); show();
+      var report = function (status, text) {
+        var ok = status >= 200 && status < 300 && String(text).indexOf('"contents"') !== -1;
+        lines[lines.length - 1] = '<span class="' + (ok ? 'ok' : 'no') + '">' + esc(v.name) + ': HTTP ' + status + ' ' + esc(errText(status, text)) + '</span>';
+        show();
+        if (ok && !chosen && v.iframe) chosen = v;
+        setTimeout(next, 50);
+      };
+      if (v.iframe) return iframeProbe(v.url, body, report);
+      try {
+        var x = new XMLHttpRequest();
+        x.open('POST', v.url, true);
+        x.setRequestHeader('Content-Type', 'application/json');
+        x.timeout = 10000;
+        x.onload = function () { report(x.status, x.responseText); };
+        x.onerror = x.ontimeout = function () { report(0, ''); };
+        x.send(body);
+      } catch (e) { report(0, e.message); }
+    }
+    function done() {
+      if (chosen) {
+        strategy = chosen.s; strategyName = chosen.name;
+        setStatus('<span style="color:#8ef7c9">&#10004; Verbindung ok (Modus: ' + esc(chosen.name) + ') - YouTube startet ...</span>');
+        setTimeout(function () { start(html); }, debug ? 6000 : 1200);
+      } else {
+        setStatus('Relay-Test fehlgeschlagen. Bitte diesen Bildschirm abfotografieren.<br>OK = trotzdem starten', true);
+        document.onkeydown = function (e) { if (e.keyCode === 13) { document.onkeydown = null; start(html); } };
+      }
+    }
+    next();
+  }
+  function iframeProbe(url, body, report) {
+    var f = document.createElement('iframe');
+    var finished = false;
+    function onMsg(e) {
+      var d = e && e.data;
+      if (!d || !d.n1probe || finished) return;
+      finished = true; cleanup(); report(d.status, d.text);
+    }
+    function cleanup() { window.removeEventListener('message', onMsg, false); if (f.parentNode) f.parentNode.removeChild(f); }
+    window.addEventListener('message', onMsg, false);
+    setTimeout(function () { if (!finished) { finished = true; cleanup(); report(0, 'Zeitueberschreitung'); } }, 10000);
+    f.setAttribute('sandbox', 'allow-scripts');
+    f.style.cssText = 'position:absolute;width:1px;height:1px;left:-10px;opacity:0';
+    f.srcdoc = '<meta name="referrer" content="no-referrer"><script>try{var x=new XMLHttpRequest();x.open("POST",' + JSON.stringify(url) + ',true);' +
+      'x.setRequestHeader("Content-Type","application/json");' +
+      'x.onloadend=function(){parent.postMessage({n1probe:1,status:x.status,text:String(x.responseText||"").slice(0,600)},"*")};' +
+      'x.send(' + JSON.stringify(body) + ');}catch(e){parent.postMessage({n1probe:1,status:0,text:e.message},"*")}<\/script>';
+    document.body.appendChild(f);
+  }
+
+  function fail(reason) {
+    tries++;
+    if (tries < 4) {
+      setStatus('Verbindung zu YouTube ... (Versuch ' + (tries + 1) + ' von 4)');
+      setTimeout(load, 2500 * tries);
+      return;
+    }
+    setStatus('Kein Zugriff auf youtube.com (' + reason + ').<br>' +
+      'Bitte die App über die App-Leiste starten (installiert über hisense://debug),<br>' +
+      'nicht im TV-Browser. Internetverbindung prüfen. OK = erneut versuchen.', true);
+    document.onkeydown = function (e) { if (e.keyCode === 13) { tries = 0; document.onkeydown = null; load(); } };
+  }
+
+  function load() {
+    setStatus(tries ? statusEl.innerHTML : 'YouTube wird geladen ...');
+    var x = new XMLHttpRequest();
+    try {
+      x.open('GET', YT + '/tv', true);
+      x.timeout = 20000;
+      x.onload = function () {
+        var html = x.responseText || '';
+        if (x.status === 200 && html.indexOf('ytcfg') !== -1) { if (debug) probe(html); else start(html); }
+        else fail('HTTP ' + x.status);
+      };
+      x.onerror = function () { fail('gesperrt/offline'); };
+      x.ontimeout = function () { fail('Zeitüberschreitung'); };
+      x.send();
+    } catch (e) {
+      fail(e.message);
+    }
+  }
+
+  load();
+})();
+</script>
+</body>
+</html>
