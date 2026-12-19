@@ -570,7 +570,7 @@
   // Punkt-Schrift: der Hisense zeichnet "•" aus einer Ersatzschrift mit schwarzem Kasten.
   // Eigene Mini-Schrift (720 Bytes, nur "•" und "·") wird per unicode-range an
   // YouTubes Schriften gehaengt, damit nie die Ersatzschrift benutzt wird.
-  var DOT_FONT_B64 = 'AAEAAAAKAIAAAwAgT1MvMkkK5ZAAAAEoAAAAYGNtYXA/n+GoAAABlAAAADxnbHlmFUqHkAAAAdgAAABmaGVhZC8M5A4AAACsAAAANmhoZWEE/wFDAAAA5AAAACRobXR4BEwAfgAAAYgAAAAMbG9jYQAdADMAAAHQAAAACG1heHAABQASAAABCAAAACBuYW1lYr1zIgAAAkAAAABmcG9zdACMAMMAAAKoAAAAKAABAAAAAQAAMidKH18PPPUAAwPoAAAAAOdMUD4AAAAA50xQPgA/AOkBHwHJAAAAAwACAAAAAAAAAAEAAAOf/wwAAAH0AD8APwEfAAEAAAAAAAAAAAAAAAAAAAADAAEAAAADABAAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwFvAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAACAAAAAAAAAAAAAAAAPz8/PwAAALcgIgOf/wwAAAOfAPQAAAAAAAAAAAIQAscAAAAgAAAB9AAAAV4APwD6AD8AAAACAAAAAwAAABQAAwABAAAAFAAEACgAAAAGAAQAAQACALcgIv//AAAAtyAi////S9/fAAEAAAAAAAAAAAAAAB0AMwABAD8A6QEfAckADwAAARQGBiMiJiY1NDY2MzIWFgEfHjMfHzMeHjMfHzMeAVkfMx4eMx8fMx4eMwAAAQA/ARsAuwGXAAsAABMUBiMiJjU0NjMyFrskGhokJBoaJAFZGiQkGhokJAAAAAAABAA2AAEAAAAAAAEACQAAAAEAAAAAAAIABwAJAAMAAQQJAAEAEgAQAAMAAQQJAAIADgAiTjFUUjAgRG90UmVndWxhcgBOADEAVABSADAAIABEAG8AdABSAGUAZwB1AGwAYQByAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAAAhwDD';
+  var DOT_FONT_B64 = 'AAEAAAAKAIAAAwAgT1MvMkj8xCIAAAEoAAAAYGNtYXAe44MUAAABqAAAAGxnbHlmFUqHkAAAAigAAABmaGVhZC8M6QYAAACsAAAANmhoZWEE/wFHAAAA5AAAACRobXR4BtYAfgAAAYgAAAAgbG9jYQC2AMwAAAIUAAAAFG1heHAACwASAAABCAAAACBuYW1lYr1zIgAAApAAAABmcG9zdLiqNF0AAAL4AAAAUgABAAAAAQAA/S3WA18PPPUAAwPoAAAAAOdMUroAAAAA50xSugA/AOkBHwHJAAAAAwACAAAAAAAAAAEAAAOf/wwAAAH0AD8APwEfAAEAAAAAAAAAAAAAAAAAAAAHAAEAAAAJABAAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwEkAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAACAAAAAAAAAAgAAAAAPz8/PwAAAKD+/wOf/wwAAAOfAPQAAAAAAAAAAAIQAscAAAAgAAAB9AAAAV4APwD6AD8A+gAAAMgAAADIAAAAAAAAAAAAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAWAAAABIAEAADAAIAoAC3IAkgCyAiIC8gYP7///8AAACgALcgCSALICIgLyBg/v////9j/0vf+9/739/f1t+nAQkAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHQAzADMAMwAzADMAMwAzAAEAPwDpAR8ByQAPAAABFAYGIyImJjU0NjYzMhYWAR8eMx8fMx4eMx8fMx4BWR8zHh4zHx8zHh4zAAABAD8BGwC7AZcACwAAExQGIyImNTQ2MzIWuyQaGiQkGhokAVkaJCQaGiQkAAAAAAAEADYAAQAAAAAAAQAJAAAAAQAAAAAAAgAHAAkAAwABBAkAAQASABAAAwABBAkAAgAOACJOMVRSMCBEb3RSZWd1bGFyAE4AMQBUAFIAMAAgAEQAbwB0AFIAZQBnAHUAbABhAHIAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkAAACHAMMBAgEDAQQBBQEGAQcEbmJzcAZ0aGluc3AFbm5ic3AEendzcAJ3agNib20AAA==';
   var dotFontUrl = null;
   function dotFontFaces(css) {
     var fams = [];
@@ -588,7 +588,7 @@
     for (var f = 0; f < fams.length; f++) {
       for (var k = 0; k < ws.length; k++) {
         out += '@font-face{font-family:' + fams[f] + ';font-style:normal;font-weight:' + ws[k] +
-          ';src:url(' + dotFontUrl + ') format("truetype");unicode-range:U+2022,U+00B7}\n';
+          ';src:url(' + dotFontUrl + ') format("truetype");unicode-range:U+2022,U+00B7,U+00A0,U+2009,U+202F,U+200B,U+2060,U+FEFF}\n';
       }
     }
     stats.dotFont = (stats.dotFont || 0) + fams.length;
@@ -690,36 +690,57 @@
   }
   if (showInfo) w.addEventListener('error', onErr, true);
   var started = Date.now(), box = null, boxTimer = null;
-  // Diagnose (nur mit Infokasten): Zeichen rund um den ersten sichtbaren Text-Punkt
+  // Diagnose (nur mit Infokasten): untersucht den obersten sichtbaren Text-Punkt
   var diagTick = 0;
+  function dDesc(el) {
+    if (!el || !el.tagName) return '?';
+    var c = typeof el.className === 'string' ? el.className.split(/\s+/).filter(Boolean).slice(0, 2).join('.') : '';
+    return (el.tagName.toLowerCase() + (c ? '.' + c : '')).slice(0, 34);
+  }
+  function dBg(el) {
+    try {
+      var cs = w.getComputedStyle(el), bg = cs.backgroundColor || '';
+      var img = cs.backgroundImage && cs.backgroundImage !== 'none' ? '+img' : '';
+      return (/^rgba\(\d+, \d+, \d+, 0\)$|^transparent$/.test(bg) ? 'leer' : bg.replace(/\s+/g, '')) + img;
+    } catch (e) { return '?'; }
+  }
   function dotDiag() {
-    if (!d.body || !d.createTreeWalker) return '';
-    var wk = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT, null, false), n, cnt = 0, hits = 0, first = '';
-    while ((n = wk.nextNode()) && cnt < 4000) {
+    if (!d.body || !d.createTreeWalker || !d.createRange) return '';
+    var wk = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT, null, false), rg = d.createRange();
+    var n, cnt = 0, hits = 0, best = null, bi = -1, br = null;
+    while ((n = wk.nextNode()) && cnt < 5000) {
       cnt++;
       var v = n.nodeValue, i = v.indexOf('\u2022');
       if (i === -1) continue;
-      var p = n.parentNode;
-      if (!p || !p.getClientRects || !p.getClientRects().length) continue;
+      var r = null;
+      try { rg.setStart(n, i); rg.setEnd(n, i + 1); r = rg.getBoundingClientRect(); } catch (e) { r = null; }
+      if (!r || !r.width || r.top < 0 || r.top > (w.innerHeight || 1080)) continue;
       hits++;
-      if (first) continue;
-      var codes = [];
-      for (var k = Math.max(0, i - 2); k < Math.min(v.length, i + 3); k++) codes.push(v.charCodeAt(k).toString(16));
-      var ff = '';
-      try { ff = String(w.getComputedStyle(p).fontFamily || '').split(',')[0]; } catch (e) {}
-      first = codes.join(' ') + ' | ' + ff;
+      if (!br || r.top < br.top) { best = n; bi = i; br = { left: r.left, top: r.top, width: r.width, height: r.height }; }
     }
+    if (!best) return 'kein Text-Punkt sichtbar (' + cnt + ')';
+    var v2 = best.nodeValue, codes = [];
+    for (var k = Math.max(0, bi - 2); k < Math.min(v2.length, bi + 3); k++) codes.push(v2.charCodeAt(k).toString(16));
+    var p = best.parentNode, cs = null;
+    try { cs = w.getComputedStyle(p); } catch (e) {}
+    var anc = '', a2 = p;
+    for (var up = 0; a2 && a2 !== d.body && up < 8; up++, a2 = a2.parentNode) {
+      var bgx = dBg(a2);
+      if (bgx !== 'leer') { anc = up + ':' + dDesc(a2) + ' ' + bgx; break; }
+    }
+    var at = '';
+    try {
+      var x = br.left - br.height * 0.2, y = br.top + br.height / 2;
+      var list = d.elementsFromPoint ? d.elementsFromPoint(x, y) : [d.elementFromPoint(x, y)];
+      for (var q = 0; q < list.length && q < 3; q++) at += (q ? ' > ' : '') + dDesc(list[q]) + ' ' + dBg(list[q]);
+    } catch (e) { at = 'Fehler'; }
     var fontSt = '-';
-    try {
-      if (d.fonts && d.fonts.forEach) d.fonts.forEach(function (ff2) { if (/2022/i.test(ff2.unicodeRange || '') && fontSt !== 'loaded') fontSt = ff2.status; });
-    } catch (e) {}
-    var wpx = '?';
-    try {
-      var cv = d.createElement('canvas').getContext('2d');
-      cv.font = '400 100px Roboto,Arial,sans-serif';
-      wpx = Math.round(cv.measureText('\u2022').width);
-    } catch (e) {}
-    return (first ? first + ' | sichtbar: ' + hits : 'kein Text-Punkt sichtbar') + '\nPunkt-Schrift: ' + (stats.dotFont || 0) + ' ' + fontSt + ' | Breite: ' + wpx;
+    try { if (d.fonts && d.fonts.forEach) d.fonts.forEach(function (ff2) { if (/2022/i.test(ff2.unicodeRange || '') && fontSt !== 'loaded') fontSt = ff2.status; }); } catch (e) {}
+    return 'oben y' + Math.round(br.top) + ': ' + codes.join(' ') + ' | len ' + v2.length + ' | ' + dDesc(p) + ' | ' +
+      (cs ? String(cs.fontFamily).split(',')[0] + ' ' + cs.fontSize : '') + ' | sichtbar ' + hits +
+      '\nText-Schatten: ' + (cs ? String(cs.textShadow || 'none').slice(0, 40) : '?') + ' | Schrift ' + (stats.dotFont || 0) + ' ' + fontSt +
+      '\nHintergrund: ' + (anc || 'keiner bis 8 Ebenen') +
+      '\nAm Kasten: ' + at;
   }
   function showBox() {
     var keep = showInfo || (stats.apiFail > 0 && stats.apiOk === 0);
