@@ -613,8 +613,7 @@
       stats.errors.push(String((e && e.message) || 'Fehler').slice(0, 100));
     }
   }
-  w.addEventListener('error', onErr, true);
-  if (!cfg.debug) setTimeout(function () { w.removeEventListener('error', onErr, true); }, 60000);
+  if (cfg.debug) w.addEventListener('error', onErr, true);
   var started = Date.now(), box = null, boxTimer = null;
   function showBox() {
     var keep = cfg.debug || (stats.apiFail > 0 && stats.apiOk === 0);
@@ -631,10 +630,11 @@
         'color:#8ef7c9;font:19px monospace;padding:10px 14px;white-space:pre;pointer-events:none;border-radius:6px';
       d.body.appendChild(box);
     }
-    box.textContent = 'N1TR0 YouTube lite v0.5 | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
+    box.textContent = 'N1TR0 v0.5.1 | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
       'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
-  boxTimer = w.setInterval(showBox, 2000);
+  // Infokasten nur im Test-Modus (App-Adresse mit ?debug=1), im normalen Betrieb unsichtbar
+  if (cfg.debug) boxTimer = w.setInterval(showBox, 2000);
 })(window, document);
