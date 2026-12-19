@@ -570,7 +570,7 @@
   // Punkt-Schrift: der Hisense zeichnet "•" aus einer Ersatzschrift mit schwarzem Kasten.
   // Eigene Mini-Schrift (720 Bytes, nur "•" und "·") wird per unicode-range an
   // YouTubes Schriften gehaengt, damit nie die Ersatzschrift benutzt wird.
-  var DOT_FONT_B64 = 'AAEAAAAKAIAAAwAgT1MvMkj8xCIAAAEoAAAAYGNtYXAe44MUAAABqAAAAGxnbHlmFUqHkAAAAigAAABmaGVhZC8M6QYAAACsAAAANmhoZWEE/wFHAAAA5AAAACRobXR4BtYAfgAAAYgAAAAgbG9jYQC2AMwAAAIUAAAAFG1heHAACwASAAABCAAAACBuYW1lYr1zIgAAApAAAABmcG9zdLiqNF0AAAL4AAAAUgABAAAAAQAA/S3WA18PPPUAAwPoAAAAAOdMUroAAAAA50xSugA/AOkBHwHJAAAAAwACAAAAAAAAAAEAAAOf/wwAAAH0AD8APwEfAAEAAAAAAAAAAAAAAAAAAAAHAAEAAAAJABAAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwEkAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAACAAAAAAAAAAgAAAAAPz8/PwAAAKD+/wOf/wwAAAOfAPQAAAAAAAAAAAIQAscAAAAgAAAB9AAAAV4APwD6AD8A+gAAAMgAAADIAAAAAAAAAAAAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAWAAAABIAEAADAAIAoAC3IAkgCyAiIC8gYP7///8AAACgALcgCSALICIgLyBg/v////9j/0vf+9/739/f1t+nAQkAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHQAzADMAMwAzADMAMwAzAAEAPwDpAR8ByQAPAAABFAYGIyImJjU0NjYzMhYWAR8eMx8fMx4eMx8fMx4BWR8zHh4zHx8zHh4zAAABAD8BGwC7AZcACwAAExQGIyImNTQ2MzIWuyQaGiQkGhokAVkaJCQaGiQkAAAAAAAEADYAAQAAAAAAAQAJAAAAAQAAAAAAAgAHAAkAAwABBAkAAQASABAAAwABBAkAAgAOACJOMVRSMCBEb3RSZWd1bGFyAE4AMQBUAFIAMAAgAEQAbwB0AFIAZQBnAHUAbABhAHIAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkAAACHAMMBAgEDAQQBBQEGAQcEbmJzcAZ0aGluc3AFbm5ic3AEendzcAJ3agNib20AAA==';
+  var DOT_FONT_B64 = 'AAEAAAAKAIAAAwAgT1MvMmnMxIwAAAEoAAAAYGNtYXCoQbjWAAABqAAAAKRnbHlmFUqHkAAAAmAAAABmaGVhZC8M6+QAAACsAAAANmhoZWEE/wFHAAAA5AAAACRobXR4BtYAfgAAAYgAAAAgbG9jYQC2AMwAAAJMAAAAFG1heHAACwASAAABCAAAACBuYW1lYr1zIgAAAsgAAABmcG9zdLiqNF0AAAMwAAAAUgABAAAAAQAAqNFi118PPPUAAwPoAAAAAOdMVCkAAAAA50xUKQA/AOkBHwHJAAAAAwACAAAAAAAAAAEAAAOf/wwAAAH0AD8APwEfAAEAAAAAAAAAAAAAAAAAAAAHAAEAAAAJABAAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwEkAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACCAAQgQAAAABgAAAAAPz8/PwAAAKD/ZQOf/wwAAAOfAPQAAAAAAAAAAAIQAscAAAAgAAAB9AAAAV4APwD6AD8A+gAAAMgAAADIAAAAAAAAAAAAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAkAAAACAAIAAEAAAAoAC3A4cgCSALICIgJyAvIGAiGSLFJc8w+/7//2X//wAAAKAAtwOHIAkgCyAiICcgLyBgIhkixSXPMPv+//9l////Y/9L/Hvf+9/739/f29/W36fd6N092jLPBwEJAJ0AAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdADMAMwAzADMAMwAzADMAAQA/AOkBHwHJAA8AAAEUBgYjIiYmNTQ2NjMyFhYBHx4zHx8zHh4zHx8zHgFZHzMeHjMfHzMeHjMAAAEAPwEbALsBlwALAAATFAYjIiY1NDYzMha7JBoaJCQaGiQBWRokJBoaJCQAAAAAAAQANgABAAAAAAABAAkAAAABAAAAAAACAAcACQADAAEECQABABIAEAADAAEECQACAA4AIk4xVFIwIERvdFJlZ3VsYXIATgAxAFQAUgAwACAARABvAHQAUgBlAGcAdQBsAGEAcgAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACQAAAIcAwwECAQMBBAEFAQYBBwRuYnNwBnRoaW5zcAVubmJzcAR6d3NwAndqA2JvbQAA';
   var dotFontUrl = null;
   function dotFontFaces(css) {
     var fams = [];
@@ -588,7 +588,7 @@
     for (var f = 0; f < fams.length; f++) {
       for (var k = 0; k < ws.length; k++) {
         out += '@font-face{font-family:' + fams[f] + ';font-style:normal;font-weight:' + ws[k] +
-          ';src:url(' + dotFontUrl + ') format("truetype");unicode-range:U+2022,U+00B7,U+00A0,U+2009,U+202F,U+200B,U+2060,U+FEFF}\n';
+          ';src:url(' + dotFontUrl + ') format("truetype");unicode-range:U+2022,U+2219,U+25CF,U+00B7,U+22C5,U+2027,U+0387,U+30FB,U+FF65,U+00A0,U+2009,U+202F,U+200B,U+2060,U+FEFF}\n';
       }
     }
     stats.dotFont = (stats.dotFont || 0) + fams.length;
@@ -704,43 +704,48 @@
       return (/^rgba\(\d+, \d+, \d+, 0\)$|^transparent$/.test(bg) ? 'leer' : bg.replace(/\s+/g, '')) + img;
     } catch (e) { return '?'; }
   }
+  // Sonderzeichen = alles, was keine normale Schrift-/Satzzeichen ist (Umlaute, „“ – … € ausgenommen)
+  var COMMON = { 0x2013: 1, 0x2014: 1, 0x2018: 1, 0x2019: 1, 0x201a: 1, 0x201c: 1, 0x201d: 1, 0x201e: 1, 0x2026: 1, 0x20ac: 1 };
+  function isSpecial(c) {
+    if (c === 0xa0 || c === 0xb7 || c === 0x387) return true;
+    if (c >= 0xe000 && c <= 0xf8ff) return false;           // YouTube-Icons
+    if (c >= 0x2000 && c <= 0x2bff) return !COMMON[c];
+    return (c >= 0x2e00 && c <= 0x2e7f) || (c >= 0x3000 && c <= 0x30ff) || (c >= 0xff00 && c <= 0xffef) || (c >= 0xd800 && c <= 0xdbff);
+  }
   function dotDiag() {
     if (!d.body || !d.createTreeWalker || !d.createRange) return '';
-    var wk = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT, null, false), rg = d.createRange();
-    var n, cnt = 0, hits = 0, best = null, bi = -1, br = null;
-    while ((n = wk.nextNode()) && cnt < 5000) {
-      cnt++;
-      var v = n.nodeValue, i = v.indexOf('\u2022');
-      if (i === -1) continue;
-      var r = null;
-      try { rg.setStart(n, i); rg.setEnd(n, i + 1); r = rg.getBoundingClientRect(); } catch (e) { r = null; }
-      if (!r || !r.width || r.top < 0 || r.top > (w.innerHeight || 1080)) continue;
-      hits++;
-      if (!br || r.top < br.top) { best = n; bi = i; br = { left: r.left, top: r.top, width: r.width, height: r.height }; }
+    var rg = d.createRange(), cnt = 0, shadows = 0, best = null, bi = -1, bt = 1e9, hits = 0;
+    function walk(root) {
+      var wk = d.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, null, false), n;
+      while ((n = wk.nextNode()) && cnt < 20000) {
+        if (n.nodeType === 1) { if (n.shadowRoot) { shadows++; walk(n.shadowRoot); } continue; }
+        cnt++;
+        var v = n.nodeValue;
+        for (var i = 0; i < v.length; i++) {
+          if (!isSpecial(v.charCodeAt(i))) continue;
+          var r = null;
+          try { rg.setStart(n, i); rg.setEnd(n, i + 1); r = rg.getBoundingClientRect(); } catch (e) { r = null; }
+          if (r && r.width && r.top >= 0 && r.top < (w.innerHeight || 1080)) { hits++; if (r.top < bt) { bt = r.top; best = n; bi = i; } }
+          break;
+        }
+      }
     }
-    if (!best) return 'kein Text-Punkt sichtbar (' + cnt + ')';
-    var v2 = best.nodeValue, codes = [];
-    for (var k = Math.max(0, bi - 2); k < Math.min(v2.length, bi + 3); k++) codes.push(v2.charCodeAt(k).toString(16));
-    var p = best.parentNode, cs = null;
-    try { cs = w.getComputedStyle(p); } catch (e) {}
-    var anc = '', a2 = p;
-    for (var up = 0; a2 && a2 !== d.body && up < 8; up++, a2 = a2.parentNode) {
-      var bgx = dBg(a2);
-      if (bgx !== 'leer') { anc = up + ':' + dDesc(a2) + ' ' + bgx; break; }
-    }
-    var at = '';
-    try {
-      var x = br.left - br.height * 0.2, y = br.top + br.height / 2;
-      var list = d.elementsFromPoint ? d.elementsFromPoint(x, y) : [d.elementFromPoint(x, y)];
-      for (var q = 0; q < list.length && q < 3; q++) at += (q ? ' > ' : '') + dDesc(list[q]) + ' ' + dBg(list[q]);
-    } catch (e) { at = 'Fehler'; }
+    walk(d.body);
+    var extra = 'Shadow ' + shadows + ' | Canvas ' + d.getElementsByTagName('canvas').length + ' | Text-Knoten ' + cnt;
     var fontSt = '-';
     try { if (d.fonts && d.fonts.forEach) d.fonts.forEach(function (ff2) { if (/2022/i.test(ff2.unicodeRange || '') && fontSt !== 'loaded') fontSt = ff2.status; }); } catch (e) {}
-    return 'oben y' + Math.round(br.top) + ': ' + codes.join(' ') + ' | len ' + v2.length + ' | ' + dDesc(p) + ' | ' +
-      (cs ? String(cs.fontFamily).split(',')[0] + ' ' + cs.fontSize : '') + ' | sichtbar ' + hits +
-      '\nText-Schatten: ' + (cs ? String(cs.textShadow || 'none').slice(0, 40) : '?') + ' | Schrift ' + (stats.dotFont || 0) + ' ' + fontSt +
-      '\nHintergrund: ' + (anc || 'keiner bis 8 Ebenen') +
-      '\nAm Kasten: ' + at;
+    extra += ' | Schrift ' + (stats.dotFont || 0) + ' ' + fontSt;
+    if (!best) return 'kein Sonderzeichen sichtbar\n' + extra;
+    var v2 = best.nodeValue, codes = [], all = [];
+    for (var k = Math.max(0, bi - 2); k < Math.min(v2.length, bi + 3); k++) codes.push(v2.charCodeAt(k).toString(16));
+    for (var j = 0; j < v2.length && all.length < 6; j++) {
+      var cc = v2.charCodeAt(j);
+      if (isSpecial(cc) && all.indexOf(cc.toString(16)) === -1) all.push(cc.toString(16));
+    }
+    var p = best.parentNode, cs = null;
+    try { cs = w.getComputedStyle(p); } catch (e) {}
+    return 'oben y' + Math.round(bt) + ': ' + codes.join(' ') + ' | ' + dDesc(p) + ' | ' + (cs ? String(cs.fontFamily).split(',')[0] + ' ' + cs.fontSize : '') +
+      '\nSonderzeichen dort: ' + all.join(' ') + ' | Treffer ' + hits + '\n' + extra;
   }
   function showBox() {
     var keep = showInfo || (stats.apiFail > 0 && stats.apiOk === 0);
