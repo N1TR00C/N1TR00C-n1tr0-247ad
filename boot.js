@@ -555,74 +555,10 @@
   function isYtCss(url) {
     return typeof url === 'string' && /^https:\/\/www\.youtube\.com\/s\//.test(url) && (url.indexOf('/ss/') !== -1 || /\.css(\?|$)/.test(url));
   }
-  // =====================================================================
-  // Punkte-Fix: YouTube setzt die Trennpunkte "•" per CSS (z. B. .xyz:before{content:"•"}).
-  // Auf dem Hisense erscheint dahinter ein schwarzes Kaestchen. Beim Laden des
-  // YouTube-Stylesheets werden diese Regeln automatisch erkannt (auch nach
-  // YouTube-Updates mit neuen Klassennamen) und der Punkt wird als kleiner
-  // runder CSS-Punkt gezeichnet, ohne Schriftzeichen. Kostet nur einmal beim Start.
-  // =====================================================================
-  var DOT_CONTENT = /content:\s*(["'])\s*(?:\u2022|\u00b7|\\0*2022|\\0*[bB]7)\s*\1/g;
-  var DOT_BASE = 'content:""!important;display:inline-block!important;width:.27em!important;height:.27em!important;' +
-    'min-width:0!important;padding:0!important;border:0!important;border-radius:50%!important;' +
-    'background-color:currentColor!important;background-image:none!important;box-shadow:none!important;' +
-    'text-shadow:none!important;vertical-align:middle!important;margin-left:.07em!important;';
-  // Punkt-Schrift: der Hisense zeichnet "•" aus einer Ersatzschrift mit schwarzem Kasten.
-  // Eigene Mini-Schrift (720 Bytes, nur "•" und "·") wird per unicode-range an
-  // YouTubes Schriften gehaengt, damit nie die Ersatzschrift benutzt wird.
-  var DOT_FONT_B64 = 'AAEAAAAKAIAAAwAgT1MvMmnMxIwAAAEoAAAAYGNtYXCoQbjWAAABqAAAAKRnbHlmFUqHkAAAAmAAAABmaGVhZC8M6+QAAACsAAAANmhoZWEE/wFHAAAA5AAAACRobXR4BtYAfgAAAYgAAAAgbG9jYQC2AMwAAAJMAAAAFG1heHAACwASAAABCAAAACBuYW1lYr1zIgAAAsgAAABmcG9zdLiqNF0AAAMwAAAAUgABAAAAAQAAqNFi118PPPUAAwPoAAAAAOdMVCkAAAAA50xUKQA/AOkBHwHJAAAAAwACAAAAAAAAAAEAAAOf/wwAAAH0AD8APwEfAAEAAAAAAAAAAAAAAAAAAAAHAAEAAAAJABAAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwEkAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACCAAQgQAAAABgAAAAAPz8/PwAAAKD/ZQOf/wwAAAOfAPQAAAAAAAAAAAIQAscAAAAgAAAB9AAAAV4APwD6AD8A+gAAAMgAAADIAAAAAAAAAAAAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAkAAAACAAIAAEAAAAoAC3A4cgCSALICIgJyAvIGAiGSLFJc8w+/7//2X//wAAAKAAtwOHIAkgCyAiICcgLyBgIhkixSXPMPv+//9l////Y/9L/Hvf+9/739/f29/W36fd6N092jLPBwEJAJ0AAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdADMAMwAzADMAMwAzADMAAQA/AOkBHwHJAA8AAAEUBgYjIiYmNTQ2NjMyFhYBHx4zHx8zHh4zHx8zHgFZHzMeHjMfHzMeHjMAAAEAPwEbALsBlwALAAATFAYjIiY1NDYzMha7JBoaJCQaGiQBWRokJBoaJCQAAAAAAAQANgABAAAAAAABAAkAAAABAAAAAAACAAcACQADAAEECQABABIAEAADAAEECQACAA4AIk4xVFIwIERvdFJlZ3VsYXIATgAxAFQAUgAwACAARABvAHQAUgBlAGcAdQBsAGEAcgAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACQAAAIcAwwECAQMBBAEFAQYBBwRuYnNwBnRoaW5zcAVubmJzcAR6d3NwAndqA2JvbQAA';
-  var dotFontUrl = null;
-  function dotFontFaces(css) {
-    var fams = [];
-    if (/@font-face\s*{[^}]*font-family:\s*["']?Roboto["']?\s*;/.test(css)) fams.push('Roboto');
-    if (/@font-face\s*{[^}]*font-family:\s*["']?YTSans["']?\s*;/.test(css)) fams.push('YTSans');
-    if (!fams.length) return '';
-    if (!dotFontUrl) {
-      try {
-        var bin = atob(DOT_FONT_B64), u8 = new Uint8Array(bin.length);
-        for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-        dotFontUrl = URL.createObjectURL(new Blob([u8], { type: 'font/ttf' }));
-      } catch (e) { dotFontUrl = 'data:font/ttf;base64,' + DOT_FONT_B64; }
-    }
-    var out = '', ws = [400, 500, 700];
-    for (var f = 0; f < fams.length; f++) {
-      for (var k = 0; k < ws.length; k++) {
-        out += '@font-face{font-family:' + fams[f] + ';font-style:normal;font-weight:' + ws[k] +
-          ';src:url(' + dotFontUrl + ') format("truetype");unicode-range:U+2022,U+2219,U+25CF,U+00B7,U+22C5,U+2027,U+0387,U+30FB,U+FF65,U+00A0,U+2009,U+202F,U+200B,U+2060,U+FEFF}\n';
-      }
-    }
-    stats.dotFont = (stats.dotFont || 0) + fams.length;
-    return '\n/* N1TR0 Punkt-Schrift */\n' + out;
-  }
-  function patchDots(css) {
-    var out = [], seen = {}, m;
-    DOT_CONTENT.lastIndex = 0;
-    while ((m = DOT_CONTENT.exec(css))) {
-      var open = css.lastIndexOf('{', m.index);
-      if (open < 0 || css.lastIndexOf('}', m.index) > open) continue;
-      var start = Math.max(css.lastIndexOf('}', open), css.lastIndexOf('{', open - 1)) + 1;
-      var sel = css.slice(start, open).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s+|\s+$/g, '');
-      if (!sel || sel.charAt(0) === '@' || !/:(?::)?(?:before|after)/i.test(sel) || sel.length > 400 || seen[sel]) continue;
-      if (out.length >= 30) break;
-      seen[sel] = 1;
-      var close = css.indexOf('}', m.index);
-      var decl = css.slice(open + 1, close < 0 ? css.length : close);
-      var mr = /margin-right:\s*([^;!}]+)/.exec(decl);
-      var extra = 'margin-right:' + (mr ? 'calc(' + mr[1].replace(/\s+$/, '') + ' + .07em)' : '.07em') + '!important;';
-      // frei positionierte Listenpunkte: Punkt auf Zeilenmitte setzen
-      if (/position:\s*absolute/.test(decl) && !/(^|[;\s])top:/.test(decl)) extra += 'top:.55em!important;';
-      out.push(sel + '{' + DOT_BASE + extra + '}');
-    }
-    if (!out.length) return css;
-    stats.dots = (stats.dots || 0) + out.length;
-    return css + '\n/* N1TR0 Punkte-Fix */\n' + out.join('\n') + '\n';
-  }
   function loadCssWithFonts(link, url, nativeSet) {
     getCss(url, function (css) {
       if (!css) { nativeSet.call(link, url); return; }
       css = css.replace(/url\((['"]?)\/\/(?!\/)/g, 'url($1https://').replace(/url\((['"]?)\/(?!\/)/g, 'url($1' + YT + '/');
-      try { css = patchDots(css); } catch (e) {}
-      try { css += dotFontFaces(css); } catch (e) {}
       var fonts = [];
       css.replace(FONT_RE, function (m, q, u) { if (EAGER_FONT.test(u) && fonts.indexOf(u) === -1) fonts.push(u); return m; });
       var pending = fonts.length;
@@ -690,123 +626,6 @@
   }
   if (showInfo) w.addEventListener('error', onErr, true);
   var started = Date.now(), box = null, boxTimer = null;
-  // Diagnose (nur mit Infokasten): untersucht den obersten sichtbaren Text-Punkt
-  var diagTick = 0;
-  function dDesc(el) {
-    if (!el || !el.tagName) return '?';
-    var c = typeof el.className === 'string' ? el.className.split(/\s+/).filter(Boolean).slice(0, 2).join('.') : '';
-    return (el.tagName.toLowerCase() + (c ? '.' + c : '')).slice(0, 34);
-  }
-  function dBg(el) {
-    try {
-      var cs = w.getComputedStyle(el), bg = cs.backgroundColor || '';
-      var img = cs.backgroundImage && cs.backgroundImage !== 'none' ? '+img' : '';
-      return (/^rgba\(\d+, \d+, \d+, 0\)$|^transparent$/.test(bg) ? 'leer' : bg.replace(/\s+/g, '')) + img;
-    } catch (e) { return '?'; }
-  }
-  // Sonderzeichen = alles, was keine normale Schrift-/Satzzeichen ist (Umlaute, „“ – … € ausgenommen)
-  var COMMON = { 0x2013: 1, 0x2014: 1, 0x2018: 1, 0x2019: 1, 0x201a: 1, 0x201c: 1, 0x201d: 1, 0x201e: 1, 0x2026: 1, 0x20ac: 1 };
-  function isSpecial(c) {
-    if (c === 0xa0 || c === 0xb7 || c === 0x387) return true;
-    if (c >= 0xe000 && c <= 0xf8ff) return false;           // YouTube-Icons
-    if (c >= 0x2000 && c <= 0x2bff) return !COMMON[c];
-    return (c >= 0x2e00 && c <= 0x2e7f) || (c >= 0x3000 && c <= 0x30ff) || (c >= 0xff00 && c <= 0xffef) || (c >= 0xd800 && c <= 0xdbff);
-  }
-  function dotDiag() {
-    if (!d.body || !d.createTreeWalker || !d.createRange) return '';
-    var rg = d.createRange(), cnt = 0, shadows = 0, best = null, bi = -1, bt = 1e9, hits = 0;
-    function walk(root) {
-      var wk = d.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, null, false), n;
-      while ((n = wk.nextNode()) && cnt < 20000) {
-        if (n.nodeType === 1) { if (n.shadowRoot) { shadows++; walk(n.shadowRoot); } continue; }
-        cnt++;
-        var v = n.nodeValue;
-        for (var i = 0; i < v.length; i++) {
-          if (!isSpecial(v.charCodeAt(i))) continue;
-          var r = null;
-          try { rg.setStart(n, i); rg.setEnd(n, i + 1); r = rg.getBoundingClientRect(); } catch (e) { r = null; }
-          if (r && r.width && r.top >= 0 && r.top < (w.innerHeight || 1080)) { hits++; if (r.top < bt) { bt = r.top; best = n; bi = i; } }
-          break;
-        }
-      }
-    }
-    walk(d.body);
-    var extra = 'Shadow ' + shadows + ' | Canvas ' + d.getElementsByTagName('canvas').length + ' | Text-Knoten ' + cnt;
-    var fontSt = '-';
-    try { if (d.fonts && d.fonts.forEach) d.fonts.forEach(function (ff2) { if (/2022/i.test(ff2.unicodeRange || '') && fontSt !== 'loaded') fontSt = ff2.status; }); } catch (e) {}
-    extra += ' | Schrift ' + (stats.dotFont || 0) + ' ' + fontSt;
-    if (!best) return 'kein Sonderzeichen sichtbar\n' + extra;
-    var v2 = best.nodeValue, codes = [], all = [];
-    for (var k = Math.max(0, bi - 2); k < Math.min(v2.length, bi + 3); k++) codes.push(v2.charCodeAt(k).toString(16));
-    for (var j = 0; j < v2.length && all.length < 6; j++) {
-      var cc = v2.charCodeAt(j);
-      if (isSpecial(cc) && all.indexOf(cc.toString(16)) === -1) all.push(cc.toString(16));
-    }
-    var p = best.parentNode, cs = null;
-    try { cs = w.getComputedStyle(p); } catch (e) {}
-    return 'oben y' + Math.round(bt) + ': ' + codes.join(' ') + ' | ' + dDesc(p) + ' | ' + (cs ? String(cs.fontFamily).split(',')[0] + ' ' + cs.fontSize : '') +
-      '\nSonderzeichen dort: ' + all.join(' ') + ' | Treffer ' + hits + '\n' + extra;
-  }
-  // Zerlegt die Metadaten-Zeile ("... Aufrufe") oben im Bild: Elemente, CSS-Zeichen, Hintergruende
-  function hx(t, max) {
-    var o = [];
-    for (var i = 0; i < t.length && o.length < max; i++) { var c = t.charCodeAt(i); if (c > 126) o.push(c.toString(16)); }
-    return o.join(',');
-  }
-  function pseu(el, which) {
-    try {
-      var ps = w.getComputedStyle(el, which), c = ps.content;
-      if (!c || c === 'none' || c === 'normal') return '';
-      var inner = c.replace(/^["']|["']$/g, '');
-      var t = which.charAt(2) + ':' + (inner.length ? (hx(inner, 3) || inner.slice(0, 4)) : '""');
-      var bg = ps.backgroundColor;
-      if (bg && !/^rgba\(\d+, \d+, \d+, 0\)$|^transparent$/.test(bg)) t += '/bg' + bg.replace(/\s+/g, '');
-      if (inner === '' || /^[\ue000-\uf8ff]/.test(inner)) t += '/' + Math.round(parseFloat(ps.width) || 0) + 'x' + Math.round(parseFloat(ps.height) || 0) + '/' + String(ps.fontFamily).split(',')[0].slice(0, 12);
-      return t;
-    } catch (e) { return ''; }
-  }
-  function lineDump() {
-    var wk = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT, null, false), n, rg = d.createRange(), hit = null;
-    while ((n = wk.nextNode())) {
-      if (!/Aufruf|views|Wiedergabe/i.test(n.nodeValue)) continue;
-      var r = null;
-      try { rg.selectNodeContents(n); r = rg.getBoundingClientRect(); } catch (e) { r = null; }
-      if (!r || !r.width || r.top < 0 || r.top > (w.innerHeight || 1080) * 0.45) continue;
-      hit = n; break;
-    }
-    if (!hit) return 'Zeile: nicht gefunden';
-    var L = hit.parentNode, own = (hit.nodeValue || '').length;
-    for (var up = 0; up < 5 && L.parentNode && L.parentNode !== d.body; up++) {
-      if ((L.textContent || '').length > own + 8) break;
-      L = L.parentNode;
-    }
-    var out = [], count = 0;
-    function dump(el, depth) {
-      for (var c = el.firstChild; c && count < 30; c = c.nextSibling) {
-        count++;
-        if (c.nodeType === 3) {
-          var t = c.nodeValue;
-          if (!/\S/.test(t)) { out.push('_'); continue; }
-          var h = hx(t, 3);
-          out.push('"' + t.replace(/^\s+/, '').slice(0, 5) + (h ? '{' + h + '}' : '') + '"');
-        } else if (c.nodeType === 1) {
-          var info = dDesc(c).slice(0, 22), bg = dBg(c), b = pseu(c, '::before'), af = pseu(c, '::after');
-          if (bg !== 'leer') info += ' bg' + bg;
-          if (b) info += ' ' + b;
-          if (af) info += ' ' + af;
-          if (!(c.textContent || '').length) info += ' ' + c.offsetWidth + 'x' + c.offsetHeight;
-          if (c.firstChild && depth < 4) { out.push('[' + info); dump(c, depth + 1); out.push(']'); }
-          else out.push('[' + info + ']');
-        }
-      }
-    }
-    var lb = pseu(L, '::before');
-    out.push('Zeile ' + dDesc(L) + ' bg' + dBg(L) + (lb ? ' ' + lb : '') + ':');
-    dump(L, 0);
-    var txt = out.join(' '), lines = [];
-    while (txt.length && lines.length < 7) { lines.push(txt.slice(0, 95)); txt = txt.slice(95); }
-    return lines.join('\n');
-  }
   function showBox() {
     var keep = showInfo || (stats.apiFail > 0 && stats.apiOk === 0);
     if (!keep && Date.now() - started > 30000) {
@@ -822,17 +641,73 @@
         'color:#8ef7c9;font:19px monospace;padding:10px 14px;white-space:pre;pointer-events:none;border-radius:6px';
       d.body.appendChild(box);
     }
-    if (diagTick++ % 3 === 0) { try { stats.dotDiag = dotDiag(); } catch (e) {} try { stats.lineDump = lineDump(); } catch (e) { stats.lineDump = 'Zeile: Fehler ' + e; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
       'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
-      '\nPunkt-Zeichen: ' + (stats.dotDiag || '...') +
-      '\n' + (stats.lineDump || '') +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
   // Infokasten nur im Test-Modus (App-Adresse mit ?debug=1), im normalen Betrieb unsichtbar
   if (showInfo) boxTimer = w.setInterval(showBox, 2000);
 
+  // =====================================================================
+  // Punkte-Fix fuer "New Liquid Glass UI": YouTube setzt die Trennpunkte als
+  // CSS-Punkt (span.QFqCxd::before "•") MIT schwarzem Hintergrund. Liquid Glass
+  // macht nur die Text-Hintergruende durchsichtig -> Kaestchen hinter dem Punkt.
+  // Fest: .QFqCxd:before. Falls YouTube den Namen aendert, lernt die App neue
+  // Punkt-Elemente selbst (nur bei Liquid Glass, nach Tastendruck, max. 30x pro
+  // Start, jedes Element nur einmal geprueft) und merkt sie sich.
+  // =====================================================================
   try { localStorage.removeItem('n1tro-dotfix-v1'); } catch (e) {}
+  var DOT_KEY = 'n1tro-dotbg-v1', DOT_FIXED = ['.QFqCxd:before'];
+  var dotSel = [];
+  try { dotSel = JSON.parse(localStorage.getItem(DOT_KEY) || '[]') || []; } catch (e) { dotSel = []; }
+  var dotStyle = null, dotScans = 0, dotLast = 0;
+  function applyDots() {
+    var all = DOT_FIXED.concat(dotSel);
+    if (!dotStyle) {
+      dotStyle = d.createElement('style');
+      dotStyle.id = 'n1tro-dotfix';
+      (d.head || d.documentElement).appendChild(dotStyle);
+    }
+    dotStyle.textContent = all.map(function (sel) { return 'html.ytaf-remove-borders ' + sel; }).join(',\n') +
+      '{background-color:transparent!important;background-image:none!important;box-shadow:none!important}';
+    stats.dots = all.length;
+  }
+  function clear(c) { return !c || c === 'transparent' || /^rgba\(\d+,\s*\d+,\s*\d+,\s*0\)$/.test(c); }
+  function checkDot(el) {
+    if (!el || el.__n1d || typeof el.className !== 'string') return false;
+    el.__n1d = 1;
+    var cls = el.className.split(/\s+/).filter(Boolean)[0];
+    if (!cls || !/^[A-Za-z_][\w-]*$/.test(cls)) return false;
+    var hit = false, kinds = ['before', 'after'];
+    for (var k = 0; k < 2; k++) {
+      var ps = w.getComputedStyle(el, '::' + kinds[k]), c = ps && ps.content;
+      if (!c || c === 'none' || c === 'normal' || !/[\u2022\u00b7\u2219\u22c5]|\\2022|\\b7/i.test(c)) continue;
+      if (clear(ps.backgroundColor) && (!ps.backgroundImage || ps.backgroundImage === 'none')) continue;
+      var sel = '.' + cls + ':' + kinds[k];
+      if (DOT_FIXED.indexOf(sel) === -1 && dotSel.indexOf(sel) === -1 && dotSel.length < 12) { dotSel.push(sel); hit = true; }
+    }
+    return hit;
+  }
+  function scanDots() {
+    var root = d.documentElement;
+    if (!root || root.className.indexOf('ytaf-remove-borders') === -1 || !d.body || dotScans >= 30) return;
+    var now = Date.now();
+    if (now - dotLast < 1500) return;
+    dotLast = now; dotScans++;
+    var list = d.getElementsByTagName('yt-formatted-string'), added = false;
+    for (var i = 0; i < list.length && i < 200; i++) {
+      var p = list[i].parentNode;
+      if (!p || p.__n1d) continue;
+      if (checkDot(p)) added = true;
+      if (checkDot(p.previousElementSibling)) added = true;
+    }
+    if (added) {
+      try { localStorage.setItem(DOT_KEY, JSON.stringify(dotSel)); } catch (e) {}
+      applyDots();
+    }
+  }
+  applyDots();
+  w.addEventListener('keydown', function () { setTimeout(scanDots, 500); }, true);
 })(window, document);
