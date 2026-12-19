@@ -34,12 +34,32 @@
  */
 (function () {
   'use strict';
-  var VERSION = '0.5.1';
+  var VERSION = '0.6';
   var YT = 'https://www.youtube.com';
   var statusEl = document.getElementById('status');
   var search = window.location.search || '';
   var debug = /[?&]debug=1(&|$)/.test(search);
   var perf = /[?&]n1trodebug=1(&|$)/.test(search);
+  var uiMode = ((/[?&]mode=(full|memory|animation)(&|$)/.exec(search) || [])[1]) || 'animation';
+  // Aktuelle Version frisch abfragen (umgeht den Zwischenspeicher fuer Updates)
+  var liveVersion = null, versionWaiters = [];
+  (function () {
+    var done = false;
+    function set(v) { if (done) return; done = true; liveVersion = v; for (var i = 0; i < versionWaiters.length; i++) versionWaiters[i](); }
+    try {
+      var vx = new XMLHttpRequest();
+      vx.open('GET', 'version.txt?t=' + Date.now(), true);
+      vx.timeout = 3000;
+      vx.onload = function () {
+        var v = String(vx.responseText || '').replace(/\s+/g, '');
+        set(vx.status === 200 && /^[0-9A-Za-z._-]{1,20}$/.test(v) ? v : VERSION);
+      };
+      vx.onerror = vx.ontimeout = function () { set(VERSION); };
+      vx.send();
+    } catch (e) { set(VERSION); }
+    setTimeout(function () { set(VERSION); }, 3500);
+  })();
+  function withVersion(cb) { if (liveVersion) cb(); else versionWaiters.push(cb); }
   var base = window.location.href.replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
   var tries = 0;
 
@@ -52,12 +72,12 @@
   function patchHtml(html) {
     // Relative YouTube-Pfade (/s/..., /youtubei/...) auf youtube.com umbiegen
     html = html.replace(/(\s(?:src|href|action))="\/(?!\/)/g, '$1="' + YT + '/');
-    var v = '?v=' + VERSION;
+    var v = '?v=' + (liveVersion || VERSION);
     var head =
       '<meta id="app-viewport" name="viewport" content="width=1920, height=1080, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />' +
       '<style>yt-debug-watermark, [idomkey="lazy-debug-watermark"] { display: none !important; }</style>' +
       (strategy.noReferrer ? '<meta name="referrer" content="no-referrer">' : '') +
-      '<script>window.__N1TR0_CFG__=' + JSON.stringify({ debug: debug, version: VERSION, strategy: strategy, strategyName: strategyName }) + ';<\/script>' +
+      '<script>window.__N1TR0_CFG__=' + JSON.stringify({ debug: debug, version: liveVersion || VERSION, uiMode: uiMode, strategy: strategy, strategyName: strategyName }) + ';<\/script>' +
       '<script src="' + base + 'boot.js' + v + '"><\/script>';
     var tail =
       '<script src="' + base + 'userScript.js' + v + '"><\/script>' +
@@ -70,6 +90,7 @@
   }
 
   function start(html) {
+    if (!liveVersion) { withVersion(function () { start(html); }); return; }
     setStatus('YouTube wird gestartet ...');
     var page = patchHtml(html);
     setTimeout(function () {

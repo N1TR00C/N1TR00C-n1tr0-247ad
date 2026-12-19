@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.5 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.6 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -58,10 +58,14 @@
     }
     localStorage.setItem(recKey, JSON.stringify(recObj));
   } catch (e) {}
-  if (!w.location.hash || w.location.hash === '#') {
+  // Darstellungsstufe: Standard = weniger Animationen (fluessiger auf schwachen TVs).
+  // ?mode=memory -> YouTube-Sparmodus (kleinere Vorschaubilder), ?mode=full -> alle Animationen (alt)
+  var uiFlag = cfg.uiMode === 'full' ? 'env_forceFullAnimation=1'
+    : cfg.uiMode === 'memory' ? 'env_isLimitedMemory=1' : 'env_isLimitedAnimation=1';
+  if (!w.location.hash || w.location.hash === '#' || w.location.hash.indexOf('env_forceFullAnimation') !== -1) {
     try {
       w.history.replaceState(null, '', w.location.pathname + w.location.search +
-        '#/?env_forceFullAnimation=1&env_enableWebSpeech=1&env_enableVoice=1');
+        '#/?' + uiFlag + '&env_enableWebSpeech=1&env_enableVoice=1');
     } catch (e) {}
   }
 
@@ -630,7 +634,7 @@
         'color:#8ef7c9;font:19px monospace;padding:10px 14px;white-space:pre;pointer-events:none;border-radius:6px';
       d.body.appendChild(box);
     }
-    box.textContent = 'N1TR0 v0.5.1 | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
+    box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
       'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
