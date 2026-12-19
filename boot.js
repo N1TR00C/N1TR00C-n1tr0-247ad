@@ -341,6 +341,38 @@
     if (this._finished) return;
     this._fire('progress', { loaded: loaded, total: total });
   };
+  // =====================================================================
+  // Leerzeichen-Fix: YouTube schreibt Trennpunkte als "geschuetztes Leerzeichen + •"
+  // (U+00A0 vor dem Punkt). Der Hisense zeichnet dieses Sonderzeichen als schwarzes
+  // Kaestchen. In den API-Antworten wird es vor "•"/"·" durch normale Leerzeichen
+  // ersetzt (Text: 1 Leerzeichen, Rohdaten: gleich viele Bytes). Nur YouTube-API.
+  // =====================================================================
+  var SEP_TXT = /[\u00a0\u202f\u2009\u200b\u2060\ufeff]+(?=[\u2022\u00b7])/g;
+  function fixSepText(t) {
+    if (!t || (t.indexOf('\u2022') === -1 && t.indexOf('\u00b7') === -1)) return t;
+    var n = 0;
+    t = t.replace(SEP_TXT, function () { n++; return ' '; });
+    if (n) stats.sep = (stats.sep || 0) + n;
+    return t;
+  }
+  function fixSepBytes(buf) {
+    var b, n = 0;
+    try { b = new Uint8Array(buf); } catch (e) { return buf; }
+    for (var i = 2, L = b.length - 1; i < L; i++) {
+      var c = b[i];
+      if (c !== 0xE2 && c !== 0xC2) continue;
+      // • = E2 80 A2, · = C2 B7
+      if (!((c === 0xE2 && b[i + 1] === 0x80 && b[i + 2] === 0xA2) || (c === 0xC2 && b[i + 1] === 0xB7))) continue;
+      for (var j = i, k = 0; k < 4; k++) {
+        if (j >= 2 && b[j - 2] === 0xC2 && b[j - 1] === 0xA0) { b[j - 2] = b[j - 1] = 0x20; j -= 2; n++; continue; }
+        if (j >= 3 && ((b[j - 3] === 0xE2 && ((b[j - 2] === 0x80 && (b[j - 1] === 0xAF || b[j - 1] === 0x89 || b[j - 1] === 0x8B)) || (b[j - 2] === 0x81 && b[j - 1] === 0xA0))) ||
+            (b[j - 3] === 0xEF && b[j - 2] === 0xBB && b[j - 1] === 0xBF))) { b[j - 3] = b[j - 2] = b[j - 1] = 0x20; j -= 3; n++; continue; }
+        break;
+      }
+    }
+    if (n) stats.sep = (stats.sep || 0) + n;
+    return buf;
+  }
   FX.prototype._done = function (status, st, hd, url, r) {
     if (this._finished || this._aborted) return;
     if (this._rid && status === 403 && isApi(this._u) && !strat.stripKey && /[?&]key=/.test(this._u) && !this._retried) {
@@ -353,6 +385,9 @@
     if (this.readyState < 2) this._head(status, st, hd, url, true);
     this._finished = true;
     this.status = status; this.statusText = st || ''; this._rh = hd || this._rh; this.responseURL = url || this.responseURL || this._u;
+    if (status >= 200 && status < 300 && r && isApi(this._u)) {
+      try { r = typeof r === 'string' ? fixSepText(r) : (r.byteLength ? fixSepBytes(r) : r); } catch (e) {}
+    }
     var rt = this.responseType;
     if (rt === 'arraybuffer') { this.response = r; }
     else if (rt === 'blob') {
@@ -662,6 +697,27 @@
   }
   if (showInfo) w.addEventListener('error', onErr, true);
   var started = Date.now(), box = null, boxTimer = null;
+  // Diagnose (nur mit Infokasten): Zeichen rund um den ersten sichtbaren Text-Punkt
+  var diagTick = 0;
+  function dotDiag() {
+    if (!d.body || !d.createTreeWalker) return '';
+    var wk = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT, null, false), n, cnt = 0, hits = 0, first = '';
+    while ((n = wk.nextNode()) && cnt < 4000) {
+      cnt++;
+      var v = n.nodeValue, i = v.indexOf('\u2022');
+      if (i === -1) continue;
+      var p = n.parentNode;
+      if (!p || !p.getClientRects || !p.getClientRects().length) continue;
+      hits++;
+      if (first) continue;
+      var codes = [];
+      for (var k = Math.max(0, i - 2); k < Math.min(v.length, i + 3); k++) codes.push(v.charCodeAt(k).toString(16));
+      var ff = '';
+      try { ff = String(w.getComputedStyle(p).fontFamily || '').split(',')[0]; } catch (e) {}
+      first = codes.join(' ') + ' | ' + ff;
+    }
+    return first ? first + ' | sichtbar: ' + hits : 'kein Text-Punkt sichtbar';
+  }
   function showBox() {
     var keep = showInfo || (stats.apiFail > 0 && stats.apiOk === 0);
     if (!keep && Date.now() - started > 30000) {
@@ -677,10 +733,12 @@
         'color:#8ef7c9;font:19px monospace;padding:10px 14px;white-space:pre;pointer-events:none;border-radius:6px';
       d.body.appendChild(box);
     }
+    if (diagTick++ % 3 === 0) { try { stats.dotDiag = dotDiag(); } catch (e) {} }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
       'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
-      ' | Punkte-Fix: ' + (stats.dots || 0) +
+      ' | Punkte-Fix: ' + (stats.dots || 0) + '/' + (stats.sep || 0) +
+      '\nPunkt-Zeichen: ' + (stats.dotDiag || '...') +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
   // Infokasten nur im Test-Modus (App-Adresse mit ?debug=1), im normalen Betrieb unsichtbar
