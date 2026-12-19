@@ -747,6 +747,66 @@
     return 'oben y' + Math.round(bt) + ': ' + codes.join(' ') + ' | ' + dDesc(p) + ' | ' + (cs ? String(cs.fontFamily).split(',')[0] + ' ' + cs.fontSize : '') +
       '\nSonderzeichen dort: ' + all.join(' ') + ' | Treffer ' + hits + '\n' + extra;
   }
+  // Zerlegt die Metadaten-Zeile ("... Aufrufe") oben im Bild: Elemente, CSS-Zeichen, Hintergruende
+  function hx(t, max) {
+    var o = [];
+    for (var i = 0; i < t.length && o.length < max; i++) { var c = t.charCodeAt(i); if (c > 126) o.push(c.toString(16)); }
+    return o.join(',');
+  }
+  function pseu(el, which) {
+    try {
+      var ps = w.getComputedStyle(el, which), c = ps.content;
+      if (!c || c === 'none' || c === 'normal') return '';
+      var inner = c.replace(/^["']|["']$/g, '');
+      var t = which.charAt(2) + ':' + (inner.length ? (hx(inner, 3) || inner.slice(0, 4)) : '""');
+      var bg = ps.backgroundColor;
+      if (bg && !/^rgba\(\d+, \d+, \d+, 0\)$|^transparent$/.test(bg)) t += '/bg' + bg.replace(/\s+/g, '');
+      if (inner === '' || /^[\ue000-\uf8ff]/.test(inner)) t += '/' + Math.round(parseFloat(ps.width) || 0) + 'x' + Math.round(parseFloat(ps.height) || 0) + '/' + String(ps.fontFamily).split(',')[0].slice(0, 12);
+      return t;
+    } catch (e) { return ''; }
+  }
+  function lineDump() {
+    var wk = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT, null, false), n, rg = d.createRange(), hit = null;
+    while ((n = wk.nextNode())) {
+      if (!/Aufruf|views|Wiedergabe/i.test(n.nodeValue)) continue;
+      var r = null;
+      try { rg.selectNodeContents(n); r = rg.getBoundingClientRect(); } catch (e) { r = null; }
+      if (!r || !r.width || r.top < 0 || r.top > (w.innerHeight || 1080) * 0.45) continue;
+      hit = n; break;
+    }
+    if (!hit) return 'Zeile: nicht gefunden';
+    var L = hit.parentNode, own = (hit.nodeValue || '').length;
+    for (var up = 0; up < 5 && L.parentNode && L.parentNode !== d.body; up++) {
+      if ((L.textContent || '').length > own + 8) break;
+      L = L.parentNode;
+    }
+    var out = [], count = 0;
+    function dump(el, depth) {
+      for (var c = el.firstChild; c && count < 30; c = c.nextSibling) {
+        count++;
+        if (c.nodeType === 3) {
+          var t = c.nodeValue;
+          if (!/\S/.test(t)) { out.push('_'); continue; }
+          var h = hx(t, 3);
+          out.push('"' + t.replace(/^\s+/, '').slice(0, 5) + (h ? '{' + h + '}' : '') + '"');
+        } else if (c.nodeType === 1) {
+          var info = dDesc(c).slice(0, 22), bg = dBg(c), b = pseu(c, '::before'), af = pseu(c, '::after');
+          if (bg !== 'leer') info += ' bg' + bg;
+          if (b) info += ' ' + b;
+          if (af) info += ' ' + af;
+          if (!(c.textContent || '').length) info += ' ' + c.offsetWidth + 'x' + c.offsetHeight;
+          if (c.firstChild && depth < 4) { out.push('[' + info); dump(c, depth + 1); out.push(']'); }
+          else out.push('[' + info + ']');
+        }
+      }
+    }
+    var lb = pseu(L, '::before');
+    out.push('Zeile ' + dDesc(L) + ' bg' + dBg(L) + (lb ? ' ' + lb : '') + ':');
+    dump(L, 0);
+    var txt = out.join(' '), lines = [];
+    while (txt.length && lines.length < 7) { lines.push(txt.slice(0, 95)); txt = txt.slice(95); }
+    return lines.join('\n');
+  }
   function showBox() {
     var keep = showInfo || (stats.apiFail > 0 && stats.apiOk === 0);
     if (!keep && Date.now() - started > 30000) {
@@ -762,12 +822,13 @@
         'color:#8ef7c9;font:19px monospace;padding:10px 14px;white-space:pre;pointer-events:none;border-radius:6px';
       d.body.appendChild(box);
     }
-    if (diagTick++ % 3 === 0) { try { stats.dotDiag = dotDiag(); } catch (e) {} }
+    if (diagTick++ % 3 === 0) { try { stats.dotDiag = dotDiag(); } catch (e) {} try { stats.lineDump = lineDump(); } catch (e) { stats.lineDump = 'Zeile: Fehler ' + e; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
       'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nPunkt-Zeichen: ' + (stats.dotDiag || '...') +
+      '\n' + (stats.lineDump || '') +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
   // Infokasten nur im Test-Modus (App-Adresse mit ?debug=1), im normalen Betrieb unsichtbar
