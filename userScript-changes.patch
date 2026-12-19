@@ -1,0 +1,63 @@
+# N1TR0-Aenderungen am userScript (GPL-3.0 Quellcode)
+# Basis: https://github.com/webwurm/vidaa-ytb  Commit 0b54211 (Version 0.8.4)
+# Anwenden: git apply userScript-changes.patch  ->  npm ci && npm run build
+#           Ergebnis: dist/webOSUserScripts/userScript.js
+
+diff --git a/src/config.js b/src/config.js
+index e2c3c76..c2e199a 100644
+--- a/src/config.js
++++ b/src/config.js
+@@ -74,6 +74,13 @@ export const sbModesHighlight = {
+   disable: 'Disable'
+ };
+ 
++// N1TR0: Darstellungsstufe von YouTube TV (wird beim App-Start von boot.js gelesen)
++export const n1troUiModes = {
++  animation: 'Weniger Animation',
++  memory: 'Sparmodus',
++  full: 'Volle Animation'
++};
++
+ export const forcePreviewModes = {
+   disabled: 'Disabled',
+   force_on: 'Force On',
+@@ -137,7 +144,9 @@ const configOptions = new Map([
+   ['forceHighResVideo', { default: false, desc: 'Force Max Quality' }],
+   ['forceVideoCodec', { default: 'auto', desc: 'Force Video Codec' }],
+   //['enablePlaybackSpeed', { default: true, desc: 'Playback Speed Control' }],
+-  ['disableNotifications', { default: false, desc: 'Disable Notifications' }]
++  ['disableNotifications', { default: false, desc: 'Disable Notifications' }],
++  ['n1troUiMode', { default: 'animation', desc: 'UI-Modus' }],
++  ['n1troInfoBox', { default: false, desc: 'N1TR0 Infokasten (Diagnose)' }]
+ ]);
+ 
+ // Register shortcut keys 0-9
+diff --git a/src/ui.js b/src/ui.js
+index 707caea..6e6d664 100644
+--- a/src/ui.js
++++ b/src/ui.js
+@@ -1,7 +1,7 @@
+ /*global navigate*/
+ import './spatial-navigation-polyfill.js';
+ import { logoStyles, thumbnailQualityModes, videoCodecModes } from './config.js';
+-import { configAddChangeListener, configRead, configWrite, configGetDesc, segmentTypes, configGetDefault, shortcutActions, sbModes, sbModesHighlight, forcePreviewModes } from './config.js';
++import { configAddChangeListener, configRead, configWrite, configGetDesc, segmentTypes, configGetDefault, shortcutActions, sbModes, sbModesHighlight, forcePreviewModes, n1troUiModes } from './config.js';
+ import './ui.css';
+ import './auto-login.js';
+ import './return-dislike.js';
+@@ -664,6 +664,15 @@ function createOptionsPanel() {
+     }
+ 
+     pageUITweaks.appendChild(createSection('Player UI Tweaks', playerUITweaks));
++
++    // --- N1TR0 (VIDAA Standalone) ---
++    const hint = (t) => createElement('div', { text: t, style: { color: '#aaa', fontSize: '18px', padding: '4px 12px 12px' } });
++    pageUITweaks.appendChild(createSection('N1TR0', [
++      createCycleControl('n1troUiMode', configGetDesc('n1troUiMode'), Object.keys(n1troUiModes), n1troUiModes),
++      hint('Weniger Animation = fluessiger | Sparmodus = am leichtesten, kleinere Vorschaubilder | Gilt nach App-Neustart'),
++      createConfigCheckbox('n1troInfoBox'),
++      hint('Zeigt unten links Verbindung, Fehler und Verlauf an | Gilt nach App-Neustart')
++    ]));
+   
+     elmContainer.appendChild(pageUITweaks);
+ 
