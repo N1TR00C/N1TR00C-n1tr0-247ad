@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.21 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.22 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -616,16 +616,15 @@
   // Player unveraendert wie bisher.
   // ---------------------------------------------------------------------
   // YouTube gibt vorne zusaetzlich so viel Vorrat, wie hinten mehr als 11 s liegt
-  // (html5_min_readbehind_secs=11). Ohne "Gesehenes freigeben" waechst so hinten UND
-  // vorne -> bei 60 MB lief der TV voll (Haenger, Abbruch). Mit Freigabe (hinten
-  // max. ~8 s) entfaellt dieser Zuschlag, dann passen 60 MB. Deshalb: 60 MB nur
-  // zusammen mit "Gesehenes freigeben".
-  var BUF_GROSS_OK = menuCfg.n1troTrimBehind !== false;
-  var BUF_BYTES = menuCfg.n1troBuffer4k === 'mittel' ? 47185920
-    : (menuCfg.n1troBuffer4k === 'gross' && BUF_GROSS_OK) ? 62914560 : 0;
+  // (html5_min_readbehind_secs=11) -> ohne "Gesehenes freigeben" wachsen hinten UND vorne.
+  // 60 MB vorne waren am TV zu viel ("Speicher voll" -> YouTube setzt neu an und
+  // verkleinert danach selbst seinen Puffer um je 20 %). Maximum daher 45 MB.
+  // Alte Einstellung "gross" zaehlt als Mittel.
+  var BUF_SEL = menuCfg.n1troBuffer4k;
+  var BUF_BYTES = (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
-  stats.buf = BUF_BYTES ? 'wartet' : (menuCfg.n1troBuffer4k === 'gross' ? 'Gross nur mit Freigabe -> Standard 35 MB' : 'Standard 35 MB');
+  stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
   function patchPlayerJs(js) {
     var i = js.indexOf(BUF_OLD);
     if (i < 1 || js.indexOf(BUF_OLD, i + 1) !== -1) return null;           // genau einmal
@@ -710,7 +709,7 @@
     var oAdd = MS.prototype.addSourceBuffer, oAppend = SB.prototype.appendBuffer;
     var oRemove = SB.prototype.remove, oAbort = SB.prototype.abort;
     function isQuota(e) { return e && (e.name === 'QuotaExceededError' || e.code === 22); }
-    function noteQuota() { stats.quota++; stats.quotaAt = clock(Date.now()); }
+    function noteQuota() { stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = clock(stats.quotaT); }
     // MediaSource -> <video> zuordnen (fuer die aktuelle Abspielzeit)
     if (w.URL && URL.createObjectURL) {
       var oCreate = URL.createObjectURL;
@@ -867,7 +866,7 @@
           this.__n1busy = true; this.__n1pend = copy;
           try {
             oRemove.call(this, cut[0], cut[1]);
-            stats.trim++; stats.trimLast = (cut[1] - cut[0]).toFixed(0) + ' s um ' + clock(Date.now());
+            stats.trim++; stats.trimAt = Date.now(); stats.trimLast = (cut[1] - cut[0]).toFixed(0) + ' s um ' + clock(stats.trimAt);
             return;
           } catch (e) { this.__n1busy = false; this.__n1pend = null; }
         }
@@ -984,7 +983,7 @@
   //  - Momentaufnahme: offene Video-Anfragen (wie lange schon), Vorrat, JS-Speicher
   //  - Video-Fehler, "Speicher voll" (Anhaengen abgelehnt), Neu-Laden des Videos
   // ---------------------------------------------------------------------
-  var vd = { stall: 0, lastSeek: 0, snap: '', stallAt: 0, err: '', loads: 0 };
+  var vd = { stall: 0, lastSeek: 0, snap: '', stallAt: 0, err: '', loads: 0, freeze: 0, fsnap: '' };
   stats.slow = 0;
   function hms(t) {
     var x = new Date(t);
@@ -1030,9 +1029,25 @@
       vd.err = hms(Date.now()) + ' Code ' + er.code + (er.message ? ' ' + String(er.message).slice(0, 70) : '');
     }, true);
     d.addEventListener('loadstart', function (e) { if (isVid(e)) vd.loads++; }, true);
+    // Standbild: Video soll laufen, Zeit bleibt aber stehen (auch ohne 'waiting')
+    var fzT = -1, fzSince = 0, fzOn = false;
+    setInterval(function () {
+      var vids = d.getElementsByTagName('video'), v = null;
+      for (var i = 0; i < vids.length; i++) if (vids[i].readyState > 0 && !vids[i].paused) { v = vids[i]; break; }
+      if (!v || v.seeking || v.ended) { fzT = -1; fzOn = false; return; }
+      var t = v.currentTime, now = Date.now();
+      if (t !== fzT) { fzT = t; fzSince = now; fzOn = false; return; }
+      if (!fzOn && now - fzSince >= 1500) {
+        fzOn = true; vd.freeze++;
+        vd.fsnap = hms(now) + ', Vorrat ' + aheadOf(v).toFixed(1) + ' s, ' + openInfo() +
+          (stats.trimAt ? ', letzte Freigabe vor ' + ((now - stats.trimAt) / 1000).toFixed(1) + ' s' : '') +
+          (stats.quotaT ? ', Speicher voll vor ' + ((now - stats.quotaT) / 1000).toFixed(0) + ' s' : '');
+      }
+    }, 500);
   }
   function stallInfo() {
     return '\nStocker: ' + vd.stall + (vd.snap ? ' | letzter: ' + vd.snap : '') +
+      '\nStandbild: ' + vd.freeze + (vd.fsnap ? ' | letztes: ' + vd.fsnap : '') +
       '\nVideo-Anfragen: Abbrueche ' + mStat.abort + ' | Fehler ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') + ' | Neu geladen ' + vd.loads +
       '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') + ' | JS-Speicher ' + memInfo() +
