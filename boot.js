@@ -132,25 +132,87 @@
   // =====================================================================
   // Relay-iframe (Origin: null)
   // =====================================================================
-  var RELAY_SRC = '<!DOCTYPE html><html><head><meta name="referrer" content="no-referrer"></head><body><script>(function(){"use strict";var reqs={};' +
-    'function post(m,t){try{if(t)parent.postMessage(m,"*",t);else parent.postMessage(m,"*");}catch(e){}}' +
-    'window.addEventListener("message",function(e){if(e.source!==parent)return;var m=e.data;if(!m||m.n1r!==1)return;' +
-    'if(m.t==="abort"){var a=reqs[m.id];if(a){delete reqs[m.id];try{a.abort();}catch(x){}}return;}' +
-    'if(m.t!=="req")return;var x=new XMLHttpRequest();reqs[m.id]=x;' +
-    'try{x.open(m.method,m.url,true);}catch(err){post({n1r:1,id:m.id,t:"error",msg:String(err)});return;}' +
-    'x.responseType=(m.rt==="arraybuffer"||m.rt==="blob")?"arraybuffer":"text";' +
-    'if(m.timeout)x.timeout=m.timeout;x.withCredentials=!!m.wc;' +
-    'for(var i=0;i<m.h.length;i++){try{x.setRequestHeader(m.h[i][0],m.h[i][1]);}catch(z){}}' +
-    'var hs=false,lp=0;' +
-    'x.onreadystatechange=function(){if(x.readyState>=2&&!hs){hs=true;post({n1r:1,id:m.id,t:"head",status:x.status,st:x.statusText,hd:x.getAllResponseHeaders(),url:x.responseURL});}};' +
-    'x.onprogress=function(ev){var n=Date.now();if(n-lp>250){lp=n;post({n1r:1,id:m.id,t:"prog",l:ev.loaded,tt:ev.lengthComputable?ev.total:0});}};' +
-    'x.onload=function(){if(!reqs[m.id])return;delete reqs[m.id];var r=x.response;post({n1r:1,id:m.id,t:"done",status:x.status,st:x.statusText,hd:x.getAllResponseHeaders(),url:x.responseURL,r:r},(r instanceof ArrayBuffer)?[r]:null);};' +
-    'x.onerror=function(){if(!reqs[m.id])return;delete reqs[m.id];post({n1r:1,id:m.id,t:"error"});};' +
-    'x.ontimeout=function(){if(!reqs[m.id])return;delete reqs[m.id];post({n1r:1,id:m.id,t:"timeout"});};' +
-    'try{x.send(m.b==null?null:m.b);}catch(err){delete reqs[m.id];post({n1r:1,id:m.id,t:"error",msg:String(err)});}});' +
-    'post({n1r:1,t:"ready"});})();<\/script></body></html>';
+  // Laeuft im Relay-iframe (Origin null). Wird als Text ins iframe geschrieben.
+  function relayMain() {
+    'use strict';
+    var reqs = {}, streams = {}, sFails = 0, noStream = false;
+    function post(m, t) { try { if (t) parent.postMessage(m, '*', t); else parent.postMessage(m, '*'); } catch (e) {} }
+    function hdrs(r) { var o = ''; try { r.headers.forEach(function (v, k) { o += k + ': ' + v + '\r\n'; }); } catch (e) {} return o; }
+    // Video-Daten als Strom: jedes Stueck wird sofort weitergereicht
+    function streamReq(m) {
+      if (noStream || !window.fetch || !window.ReadableStream || !window.Headers) { post({ n1r: 1, id: m.id, t: 'nostream', msg: 'aus' }); return; }
+      var st = { rd: null, off: false };
+      streams[m.id] = st;
+      function fail(e) { if (st.off) return; delete streams[m.id]; post({ n1r: 1, id: m.id, t: 'error', msg: String(e) }); }
+      var h = new Headers();
+      for (var i = 0; i < m.h.length; i++) { try { h.append(m.h[i][0], m.h[i][1]); } catch (z) {} }
+      var init = { method: m.method, headers: h, credentials: 'omit', mode: 'cors', cache: 'no-store' };
+      if (m.b != null && m.method !== 'GET' && m.method !== 'HEAD') init.body = m.b;
+      var p;
+      try { p = fetch(m.url, init); } catch (e0) { p = Promise.reject(e0); }
+      p.then(function (r) {
+        if (st.off) { try { r.body.cancel(); } catch (e) {} return; }
+        sFails = 0;
+        post({ n1r: 1, id: m.id, t: 'head', status: r.status, st: r.statusText, hd: hdrs(r), url: r.url, s: 1 });
+        if (!r.body || !r.body.getReader) {
+          r.arrayBuffer().then(function (ab) { if (st.off) return; delete streams[m.id]; post({ n1r: 1, id: m.id, t: 'chunk', r: ab }, [ab]); post({ n1r: 1, id: m.id, t: 'end' }); }, fail);
+          return;
+        }
+        var rd = st.rd = r.body.getReader();
+        (function pump() {
+          rd.read().then(function (x) {
+            if (st.off) return;
+            if (x.done) { delete streams[m.id]; post({ n1r: 1, id: m.id, t: 'end' }); return; }
+            var v = x.value, buf = (v.byteOffset === 0 && v.byteLength === v.buffer.byteLength) ? v.buffer : v.slice().buffer;
+            post({ n1r: 1, id: m.id, t: 'chunk', r: buf }, [buf]);
+            pump();
+          }, fail);
+        })();
+      }, function (e) {
+        if (st.off) return;
+        delete streams[m.id];
+        sFails++; if (sFails >= 2) noStream = true;
+        post({ n1r: 1, id: m.id, t: 'nostream', msg: String((e && e.message) || e) });
+      });
+    }
+    function xhrReq(m) {
+      var x = new XMLHttpRequest(); reqs[m.id] = x;
+      try { x.open(m.method, m.url, true); } catch (err) { post({ n1r: 1, id: m.id, t: 'error', msg: String(err) }); return; }
+      x.responseType = (m.rt === 'arraybuffer' || m.rt === 'blob') ? 'arraybuffer' : 'text';
+      if (m.timeout) x.timeout = m.timeout;
+      x.withCredentials = !!m.wc;
+      for (var i = 0; i < m.h.length; i++) { try { x.setRequestHeader(m.h[i][0], m.h[i][1]); } catch (z) {} }
+      var hs = false, lp = 0;
+      x.onreadystatechange = function () { if (x.readyState >= 2 && !hs) { hs = true; post({ n1r: 1, id: m.id, t: 'head', status: x.status, st: x.statusText, hd: x.getAllResponseHeaders(), url: x.responseURL }); } };
+      x.onprogress = function (ev) { var n = Date.now(); if (n - lp > 250) { lp = n; post({ n1r: 1, id: m.id, t: 'prog', l: ev.loaded, tt: ev.lengthComputable ? ev.total : 0 }); } };
+      x.onload = function () {
+        if (!reqs[m.id]) return; delete reqs[m.id];
+        var r = x.response;
+        post({ n1r: 1, id: m.id, t: 'done', status: x.status, st: x.statusText, hd: x.getAllResponseHeaders(), url: x.responseURL, r: r }, (r instanceof ArrayBuffer) ? [r] : null);
+      };
+      x.onerror = function () { if (!reqs[m.id]) return; delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'error' }); };
+      x.ontimeout = function () { if (!reqs[m.id]) return; delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'timeout' }); };
+      try { x.send(m.b == null ? null : m.b); } catch (err) { delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'error', msg: String(err) }); }
+    }
+    window.addEventListener('message', function (e) {
+      if (e.source !== parent) return;
+      var m = e.data;
+      if (!m || m.n1r !== 1) return;
+      if (m.t === 'abort') {
+        var a = reqs[m.id]; if (a) { delete reqs[m.id]; try { a.abort(); } catch (x) {} }
+        var s2 = streams[m.id]; if (s2) { delete streams[m.id]; s2.off = true; if (s2.rd) { try { s2.rd.cancel(); } catch (x) {} } }
+        return;
+      }
+      if (m.t === 'sreq') { streamReq(m); return; }
+      if (m.t === 'req') xhrReq(m);
+    });
+    post({ n1r: 1, t: 'ready' });
+  }
+  var RELAY_SRC = '<!DOCTYPE html><html><head><meta name="referrer" content="no-referrer"></head><body><script>(' +
+    relayMain.toString() + ')();<\/script></body></html>';
 
   var relayFrame = null, relayWin = null, relayReady = false, relayQueue = [], relayPending = {}, relaySeq = 0;
+  var streamPending = {};
   function relayPost(msg, transfer) {
     if (!relayReady) { relayQueue.push([msg, transfer]); return; }
     try {
@@ -183,6 +245,8 @@
       for (var i = 0; i < q.length; i++) relayPost(q[i][0], q[i][1]);
       return;
     }
+    var sp = streamPending[m.id];
+    if (sp) { sp(m); return; }
     var fx = relayPending[m.id];
     if (!fx) return;
     if (m.t === 'head') fx._head(m.status, m.st, m.hd, m.url);
@@ -211,12 +275,13 @@
   }
   function mediaInfo() {
     var n = mediaLog.length; if (!n) return 'noch keine';
-    var b = 0, tx = 0, tot = 0, ttfb = 0, f = 0;
+    var b = 0, tx = 0, tot = 0, ttfb = 0, kinds = [];
     for (var i = 0; i < n; i++) {
-      var e = mediaLog[i]; b += e.b; tx += Math.max(1, e.td - e.th); tot += Math.max(1, e.td - e.t0); ttfb += e.th - e.t0; if (e.via === 'fetch') f++;
+      var e = mediaLog[i]; b += e.b; tx += Math.max(1, e.td - e.th); tot += Math.max(1, e.td - e.t0); ttfb += e.th - e.t0;
+      if (kinds.indexOf(e.via) === -1) kinds.push(e.via);
     }
     var span = Math.max(1, mediaLog[n - 1].td - mediaLog[0].t0);
-    return n + 'x ' + (f ? 'fetch' : 'xhr') + (f && f < n ? '+xhr' : '') + ' ' + mediaLog[n - 1].m + ' | Schnitt ' + Math.round(b / n / 1024) + ' KB' +
+    return n + 'x ' + kinds.join('+') + ' ' + mediaLog[n - 1].m + ' | Schnitt ' + Math.round(b / n / 1024) + ' KB' +
       ' | Wartezeit ' + Math.round(ttfb / n) + ' ms\nVideo-Speed: Uebertragung ' + Math.round(b * 8 / tx / 1000) + ' Mbit/s | pro Anfrage ' +
       Math.round(b * 8 / tot / 1000) + ' | real ' + Math.round(b * 8 / span / 1000) + ' Mbit/s | parallel max ' + mediaMaxPar;
   }
@@ -460,6 +525,28 @@
   function abortError() {
     try { return new DOMException('The user aborted a request.', 'AbortError'); } catch (e) { var er = new Error('Aborted'); er.name = 'AbortError'; return er; }
   }
+  function rawToHeaders(raw) {
+    var hs = new NativeHeaders(), lines = (raw || '').split(/\r?\n/);
+    for (var j = 0; j < lines.length; j++) {
+      var p = lines[j].indexOf(':');
+      if (p > 0) {
+        var hn = lines[j].slice(0, p).trim();
+        if (/^set-cookie2?$/i.test(hn)) continue;
+        try { hs.append(hn, lines[j].slice(p + 1).trim()); } catch (e) {}
+      }
+    }
+    return hs;
+  }
+  // Kann dieser Browser Antworten als Datenstrom bauen? (asynchron gepruefte Faehigkeit)
+  var STREAM_OK = false, streamFails = 0;
+  stats.stream = '-';
+  if (NativeResponse && w.ReadableStream) {
+    try {
+      new NativeResponse(new w.ReadableStream({ start: function (c) { c.enqueue(new Uint8Array([79, 75])); c.close(); } })).text().then(function (t) {
+        STREAM_OK = (t === 'OK'); stats.stream = STREAM_OK ? 'bereit' : 'nicht moeglich';
+      }, function () { stats.stream = 'nicht moeglich'; });
+    } catch (e) { stats.stream = 'nicht moeglich'; }
+  }
   if (NativeResponse) {
     w.fetch = function (input, init) {
       init = init || {};
@@ -481,6 +568,64 @@
           body = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
         }
         function go(b) {
+          if (STREAM_OK && relayReady && MEDIA_RE.test(url) && RELAY_HOSTS.test(url)) streamFetch(b);
+          else goXhr(b);
+        }
+        // Video-Daten als Strom ueber das Relay (Stueck fuer Stueck an den Player)
+        function streamFetch(b) {
+          var id = ++relaySeq, ctl = null, headDone = false, closed = false, bytes = 0;
+          var md = { t0: Date.now(), th: 0, via: 'stream', m: method };
+          mediaActive++; if (mediaActive > mediaMaxPar) mediaMaxPar = mediaActive;
+          function finish(ok) {
+            if (closed) return;
+            closed = true; delete streamPending[id]; mediaActive = Math.max(0, mediaActive - 1);
+            if (ok) { md.td = Date.now(); md.b = bytes; if (!md.th) md.th = md.td; mediaLog.push(md); if (mediaLog.length > 20) mediaLog.shift(); }
+          }
+          function stop() { relayPost({ n1r: 1, t: 'abort', id: id }); }
+          var rs = new w.ReadableStream({
+            start: function (c) { ctl = c; },
+            cancel: function () { if (!closed) { finish(false); stop(); } }
+          });
+          streamPending[id] = function (m) {
+            if (closed) return;
+            if (m.t === 'head') {
+              headDone = true; md.th = Date.now(); streamFails = 0; stats.stream = 'aktiv';
+              try {
+                var st = m.status;
+                var resp = new NativeResponse(rs, { status: (st >= 200 && st <= 599) ? st : 200, statusText: m.st || '', headers: rawToHeaders(m.hd) });
+                try { Object.defineProperty(resp, 'url', { value: m.url || url }); } catch (e) {}
+                resolve(resp);
+              } catch (e) { finish(false); stop(); reject(e); }
+            } else if (m.t === 'chunk') {
+              if (m.r && m.r.byteLength) { bytes += m.r.byteLength; try { ctl.enqueue(new Uint8Array(m.r)); } catch (e) {} }
+            } else if (m.t === 'end') {
+              finish(true); try { ctl.close(); } catch (e) {}
+            } else if (m.t === 'nostream') {
+              // Strom hier nicht moeglich -> bisheriger Weg (ganze Antwort)
+              closed = true; delete streamPending[id]; mediaActive = Math.max(0, mediaActive - 1);
+              streamFails++; if (streamFails >= 2) STREAM_OK = false;
+              stats.stream = 'aus: ' + String(m.msg || '').slice(0, 40);
+              goXhr(b);
+            } else if (m.t === 'error' || m.t === 'timeout') {
+              finish(false);
+              if (!headDone) reject(new TypeError('Failed to fetch'));
+              else { try { ctl.error(new TypeError('network error')); } catch (e) {} }
+            }
+          };
+          if (signal) {
+            if (signal.aborted) { finish(false); reject(abortError()); return; }
+            try {
+              signal.addEventListener('abort', function () {
+                if (closed) return;
+                finish(false); stop();
+                if (!headDone) reject(abortError()); else { try { ctl.error(abortError()); } catch (e) {} }
+              });
+            } catch (e) {}
+          }
+          stats.relayed++;
+          relayPost({ n1r: 1, t: 'sreq', id: id, method: method, url: mapUrl(url, true), h: headers, b: b === undefined ? null : b });
+        }
+        function goXhr(b) {
           var x = new FX();
           x._viaFetch = true;
           x.open(method, url, true);
@@ -489,16 +634,7 @@
           for (var i = 0; i < headers.length; i++) x.setRequestHeader(headers[i][0], headers[i][1]);
           x.onload = function () {
             try {
-              var hs = new NativeHeaders();
-              var lines = (x._rh || '').split(/\r?\n/);
-              for (var j = 0; j < lines.length; j++) {
-                var p = lines[j].indexOf(':');
-                if (p > 0) {
-                  var hn = lines[j].slice(0, p).trim();
-                  if (/^set-cookie2?$/i.test(hn)) continue;
-                  try { hs.append(hn, lines[j].slice(p + 1).trim()); } catch (e) {}
-                }
-              }
+              var hs = rawToHeaders(x._rh);
               var st = x.status;
               var noBody = st === 204 || st === 205 || st === 304 || method === 'HEAD';
               var resp = new NativeResponse(noBody ? null : x.response, { status: (st >= 200 && st <= 599) ? st : 200, statusText: x.statusText || '', headers: hs });
@@ -677,7 +813,7 @@
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
-      '\nVideo: ' + mediaInfo() +
+      '\nVideo (Strom: ' + stats.stream + '): ' + mediaInfo() +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
   // Infokasten nur im Test-Modus (App-Adresse mit ?debug=1), im normalen Betrieb unsichtbar
@@ -752,7 +888,11 @@
   // =====================================================================
   var GLASS_BTN = ['.JNVg0c', '.WqNcAe', '.sWjjxf'];
   (function () {
-    var css = GLASS_BTN.map(function (c) { return 'html.ytaf-remove-borders ' + c + ':not(.BZ345e):not(.BPRblb)'; }).join(',\n') +
+    // .UMztjd.CgA6bd/.MYPwTc = nicht fokussiert (Fokus wechselt die Klasse);
+    // [class="tkZjRe"] = nur ohne Zusatzklasse, also nie im Fokus-Zustand
+    var extra = ['.UMztjd.CgA6bd', '.UMztjd.MYPwTc', '[class="tkZjRe"]'];
+    var css = GLASS_BTN.map(function (c) { return 'html.ytaf-remove-borders ' + c + ':not(.BZ345e):not(.BPRblb)'; })
+      .concat(extra.map(function (c) { return 'html.ytaf-remove-borders ' + c; })).join(',\n') +
       '{background-color:rgba(45,45,45,0.45)!important;background-image:linear-gradient(180deg,rgba(255,255,255,0.12) 0%,rgba(255,255,255,0) 100%)!important;box-shadow:0 1px 4px rgba(0,0,0,0.3)!important}\n' +
       GLASS_BTN.concat('.ltewod').map(function (c) { return 'html.ytaf-remove-borders ' + c + '.fcGEVd:not(.BZ345e)'; }).join(',\n') +
       '{background-color:rgba(96,96,96,0.55)!important}\n';
