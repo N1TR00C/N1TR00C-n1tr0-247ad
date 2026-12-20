@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.13 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -9,7 +9,7 @@
  *  - "Relay": ein abgeschottetes, unsichtbares iframe (sandbox, Origin null) schickt
  *    alle YouTube-/Video-Anfragen ab und reicht die Antworten zurueck.
  *  - XMLHttpRequest wird durch eine kompatible Huelle ersetzt (Relay oder normales XHR).
- *  - fetch() wird auf diese Huelle umgebaut.
+ *  - fetch() wird auf diese Huelle umgebaut; Videos laedt der Player per XHR.
  *  - HistoryBridge (aus v06), Symbol-Schriften, VIDAA-Umgebung wie bisher.
  */
 (function (w, d) {
@@ -32,13 +32,14 @@
   var strat = cfg.strategy || {};
   var stats = { apiOk: 0, apiFail: 0, last: '', errors: [], relay: 'startet', relayed: 0, fonts: 0 };
 
-  // Video-Laden per XHR: YouTubes Player nimmt fetch nur, wenn es AbortController gibt.
-  // Per XHR misst er die Geschwindigkeit ueber Fortschrittsmeldungen (vom Relay alle
-  // 250 ms) statt "2 s nichts, dann alles" -> richtige Schaetzung, mehr Puffer bei 4K.
-  // Kein Zusatz-Speicher. Andere Stellen nutzen AbortController nur optional.
-  try { delete w.AbortController; } catch (e) {}
-  try { if (w.AbortController) w.AbortController = undefined; } catch (e) {}
-  stats.abortHidden = !w.AbortController;
+  // Video-Laden per XHR: YouTubes Player nimmt fetch nur, wenn es window.ReadableStream
+  // (und AbortController) gibt. Per XHR misst er die Geschwindigkeit ueber Fortschritts-
+  // meldungen (vom Relay alle 250 ms) statt "2 s nichts, dann alles" -> richtige
+  // Schaetzung, stabiler Puffer bei 4K. ReadableStream wird nur an 2 Stellen im Player
+  // abgefragt (beide abgesichert), AbortController bleibt fuer SponsorBlock/RYD/YouTube.
+  try { delete w.ReadableStream; } catch (e) {}
+  try { if (w.ReadableStream) w.ReadableStream = undefined; } catch (e) {}
+  stats.xhrMode = !w.ReadableStream;
   var hist = { ok: 0, fail: 0 };
 
   var NativeXHR = w.XMLHttpRequest;
@@ -57,8 +58,9 @@
   var smartTvUA = 'Mozilla/5.0 (Linux; NetCast; U) AppleWebKit/537.31 (KHTML, like Gecko) Chrome/87.0.4280.88 Safari/537.31 SmartTV/10.0';
   try { Object.defineProperty(navigator, 'userAgent', { get: function () { return smartTvUA; }, configurable: true }); } catch (e) {}
 
-  // Kontoauswahl/"Wer schaut"-Bildschirme beim Start ueberspringen (wie im Laptop-Proxy)
-  try {
+  // Kontoauswahl/"Wer schaut"-Bildschirme beim Start ueberspringen (wie im Laptop-Proxy).
+  // Frueh hier, damit YouTube es schon beim Start sieht; respektiert "Bypass Nag Screens" im Menue.
+  if (menuCfg.enableAutoLogin !== false) try {
     var recKey = 'yt.leanback.default::recurring_actions';
     var now = Date.now();
     var future = now + 7 * 24 * 60 * 60 * 1000;
@@ -86,6 +88,7 @@
   // =====================================================================
   // URL-Umleitung: relative YouTube-Pfade -> https://www.youtube.com
   // =====================================================================
+  var ORIGIN = w.location.protocol + '//' + w.location.host;
   function mapUrl(raw, isRequest) {
     if (!raw || typeof raw !== 'string') return raw;
     if (/^(data|blob|about|javascript):/i.test(raw)) return raw;
@@ -94,9 +97,8 @@
     }
     if (raw.indexOf('//') === 0) return 'https:' + raw;
     if (raw.charAt(0) === '/') return (raw.indexOf('/complete/') === 0 ? 'https://clients1.google.com' : YT) + raw;
-    var origin = w.location.protocol + '//' + w.location.host;
-    if (raw.indexOf(origin + '/') === 0) {
-      var rest = raw.slice(origin.length);
+    if (raw.indexOf(ORIGIN + '/') === 0) {
+      var rest = raw.slice(ORIGIN.length);
       if (OWN_FILES.test(rest)) return raw;
       return (rest.indexOf('/complete/') === 0 ? 'https://clients1.google.com' : YT) + rest;
     }
@@ -143,46 +145,8 @@
   // Laeuft im Relay-iframe (Origin null). Wird als Text ins iframe geschrieben.
   function relayMain() {
     'use strict';
-    var reqs = {}, streams = {}, sFails = 0, noStream = false;
+    var reqs = {};
     function post(m, t) { try { if (t) parent.postMessage(m, '*', t); else parent.postMessage(m, '*'); } catch (e) {} }
-    function hdrs(r) { var o = ''; try { r.headers.forEach(function (v, k) { o += k + ': ' + v + '\r\n'; }); } catch (e) {} return o; }
-    // Video-Daten als Strom: jedes Stueck wird sofort weitergereicht
-    function streamReq(m) {
-      if (noStream || !window.fetch || !window.ReadableStream || !window.Headers) { post({ n1r: 1, id: m.id, t: 'nostream', msg: 'aus' }); return; }
-      var st = { rd: null, off: false };
-      streams[m.id] = st;
-      function fail(e) { if (st.off) return; delete streams[m.id]; post({ n1r: 1, id: m.id, t: 'error', msg: String(e) }); }
-      var h = new Headers();
-      for (var i = 0; i < m.h.length; i++) { try { h.append(m.h[i][0], m.h[i][1]); } catch (z) {} }
-      var init = { method: m.method, headers: h, credentials: 'omit', mode: 'cors', cache: 'no-store' };
-      if (m.b != null && m.method !== 'GET' && m.method !== 'HEAD') init.body = m.b;
-      var p;
-      try { p = fetch(m.url, init); } catch (e0) { p = Promise.reject(e0); }
-      p.then(function (r) {
-        if (st.off) { try { r.body.cancel(); } catch (e) {} return; }
-        sFails = 0;
-        post({ n1r: 1, id: m.id, t: 'head', status: r.status, st: r.statusText, hd: hdrs(r), url: r.url, s: 1 });
-        if (!r.body || !r.body.getReader) {
-          r.arrayBuffer().then(function (ab) { if (st.off) return; delete streams[m.id]; post({ n1r: 1, id: m.id, t: 'chunk', r: ab }, [ab]); post({ n1r: 1, id: m.id, t: 'end' }); }, fail);
-          return;
-        }
-        var rd = st.rd = r.body.getReader();
-        (function pump() {
-          rd.read().then(function (x) {
-            if (st.off) return;
-            if (x.done) { delete streams[m.id]; post({ n1r: 1, id: m.id, t: 'end' }); return; }
-            var v = x.value, buf = (v.byteOffset === 0 && v.byteLength === v.buffer.byteLength) ? v.buffer : v.slice().buffer;
-            post({ n1r: 1, id: m.id, t: 'chunk', r: buf }, [buf]);
-            pump();
-          }, fail);
-        })();
-      }, function (e) {
-        if (st.off) return;
-        delete streams[m.id];
-        sFails++; if (sFails >= 2) noStream = true;
-        post({ n1r: 1, id: m.id, t: 'nostream', msg: String((e && e.message) || e) });
-      });
-    }
     function xhrReq(m) {
       var x = new XMLHttpRequest(); reqs[m.id] = x;
       try { x.open(m.method, m.url, true); } catch (err) { post({ n1r: 1, id: m.id, t: 'error', msg: String(err) }); return; }
@@ -208,10 +172,8 @@
       if (!m || m.n1r !== 1) return;
       if (m.t === 'abort') {
         var a = reqs[m.id]; if (a) { delete reqs[m.id]; try { a.abort(); } catch (x) {} }
-        var s2 = streams[m.id]; if (s2) { delete streams[m.id]; s2.off = true; if (s2.rd) { try { s2.rd.cancel(); } catch (x) {} } }
         return;
       }
-      if (m.t === 'sreq') { streamReq(m); return; }
       if (m.t === 'req') xhrReq(m);
     });
     post({ n1r: 1, t: 'ready' });
@@ -220,7 +182,6 @@
     relayMain.toString() + ')();<\/script></body></html>';
 
   var relayFrame = null, relayWin = null, relayReady = false, relayQueue = [], relayPending = {}, relaySeq = 0;
-  var streamPending = {};
   function relayPost(msg, transfer) {
     if (!relayReady) { relayQueue.push([msg, transfer]); return; }
     try {
@@ -253,8 +214,6 @@
       for (var i = 0; i < q.length; i++) relayPost(q[i][0], q[i][1]);
       return;
     }
-    var sp = streamPending[m.id];
-    if (sp) { sp(m); return; }
     var fx = relayPending[m.id];
     if (!fx) return;
     if (m.t === 'head') fx._head(m.status, m.st, m.hd, m.url);
@@ -363,15 +322,19 @@
   };
   FX.prototype.getResponseHeader = function (name) {
     if (!this._rh) return null;
-    var n = String(name).toLowerCase(), lines = this._rh.split(/\r?\n/), out = null;
-    for (var i = 0; i < lines.length; i++) {
-      var p = lines[i].indexOf(':');
-      if (p > 0 && lines[i].slice(0, p).trim().toLowerCase() === n) {
-        var v = lines[i].slice(p + 1).trim();
-        out = out === null ? v : out + ', ' + v;
+    if (this._rhSrc !== this._rh) {
+      var map = {}, lines = this._rh.split(/\r?\n/);
+      for (var i = 0; i < lines.length; i++) {
+        var p = lines[i].indexOf(':');
+        if (p > 0) {
+          var k = ' ' + lines[i].slice(0, p).trim().toLowerCase(), v = lines[i].slice(p + 1).trim();
+          map[k] = map.hasOwnProperty(k) ? map[k] + ', ' + v : v;
+        }
       }
+      this._rhMap = map; this._rhSrc = this._rh;
     }
-    return out;
+    var key = ' ' + String(name).toLowerCase();
+    return this._rhMap.hasOwnProperty(key) ? this._rhMap[key] : null;
   };
   FX.prototype.getAllResponseHeaders = function () { return this._rh || ''; };
   FX.prototype.overrideMimeType = function () {};
@@ -545,16 +508,6 @@
     }
     return hs;
   }
-  // Kann dieser Browser Antworten als Datenstrom bauen? (asynchron gepruefte Faehigkeit)
-  var STREAM_OK = false, streamFails = 0;
-  stats.stream = '-';
-  if (NativeResponse && w.ReadableStream) {
-    try {
-      new NativeResponse(new w.ReadableStream({ start: function (c) { c.enqueue(new Uint8Array([79, 75])); c.close(); } })).text().then(function (t) {
-        STREAM_OK = (t === 'OK'); stats.stream = STREAM_OK ? 'bereit' : 'nicht moeglich';
-      }, function () { stats.stream = 'nicht moeglich'; });
-    } catch (e) { stats.stream = 'nicht moeglich'; }
-  }
   if (NativeResponse) {
     w.fetch = function (input, init) {
       init = init || {};
@@ -576,64 +529,6 @@
           body = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
         }
         function go(b) {
-          if (STREAM_OK && relayReady && MEDIA_RE.test(url) && RELAY_HOSTS.test(url)) streamFetch(b);
-          else goXhr(b);
-        }
-        // Video-Daten als Strom ueber das Relay (Stueck fuer Stueck an den Player)
-        function streamFetch(b) {
-          var id = ++relaySeq, ctl = null, headDone = false, closed = false, bytes = 0;
-          var md = { t0: Date.now(), th: 0, via: 'stream', m: method };
-          mediaActive++; if (mediaActive > mediaMaxPar) mediaMaxPar = mediaActive;
-          function finish(ok) {
-            if (closed) return;
-            closed = true; delete streamPending[id]; mediaActive = Math.max(0, mediaActive - 1);
-            if (ok) { md.td = Date.now(); md.b = bytes; if (!md.th) md.th = md.td; mediaLog.push(md); if (mediaLog.length > 20) mediaLog.shift(); }
-          }
-          function stop() { relayPost({ n1r: 1, t: 'abort', id: id }); }
-          var rs = new w.ReadableStream({
-            start: function (c) { ctl = c; },
-            cancel: function () { if (!closed) { finish(false); stop(); } }
-          });
-          streamPending[id] = function (m) {
-            if (closed) return;
-            if (m.t === 'head') {
-              headDone = true; md.th = Date.now(); streamFails = 0; stats.stream = 'aktiv';
-              try {
-                var st = m.status;
-                var resp = new NativeResponse(rs, { status: (st >= 200 && st <= 599) ? st : 200, statusText: m.st || '', headers: rawToHeaders(m.hd) });
-                try { Object.defineProperty(resp, 'url', { value: m.url || url }); } catch (e) {}
-                resolve(resp);
-              } catch (e) { finish(false); stop(); reject(e); }
-            } else if (m.t === 'chunk') {
-              if (m.r && m.r.byteLength) { bytes += m.r.byteLength; try { ctl.enqueue(new Uint8Array(m.r)); } catch (e) {} }
-            } else if (m.t === 'end') {
-              finish(true); try { ctl.close(); } catch (e) {}
-            } else if (m.t === 'nostream') {
-              // Strom hier nicht moeglich -> bisheriger Weg (ganze Antwort)
-              closed = true; delete streamPending[id]; mediaActive = Math.max(0, mediaActive - 1);
-              streamFails++; if (streamFails >= 2) STREAM_OK = false;
-              stats.stream = 'aus: ' + String(m.msg || '').slice(0, 40);
-              goXhr(b);
-            } else if (m.t === 'error' || m.t === 'timeout') {
-              finish(false);
-              if (!headDone) reject(new TypeError('Failed to fetch'));
-              else { try { ctl.error(new TypeError('network error')); } catch (e) {} }
-            }
-          };
-          if (signal) {
-            if (signal.aborted) { finish(false); reject(abortError()); return; }
-            try {
-              signal.addEventListener('abort', function () {
-                if (closed) return;
-                finish(false); stop();
-                if (!headDone) reject(abortError()); else { try { ctl.error(abortError()); } catch (e) {} }
-              });
-            } catch (e) {}
-          }
-          stats.relayed++;
-          relayPost({ n1r: 1, t: 'sreq', id: id, method: method, url: mapUrl(url, true), h: headers, b: b === undefined ? null : b });
-        }
-        function goXhr(b) {
           var x = new FX();
           x._viaFetch = true;
           x.open(method, url, true);
@@ -772,8 +667,9 @@
   })();
   var oSetAttr = Element.prototype.setAttribute;
   Element.prototype.setAttribute = function (name, value) {
-    var n = name && String(name).toLowerCase();
-    if ((n === 'src' || n === 'href') && typeof value === 'string') {
+    // Schnellweg: nur 3-4 Zeichen lange Namen koennen src/href sein
+    var n = (typeof value === 'string' && typeof name === 'string' && (name.length === 3 || name.length === 4)) ? name.toLowerCase() : '';
+    if (n === 'src' || n === 'href') {
       var t = this.tagName;
       if (t === 'IMG') value = imgMap(value);
       else if (t === 'LINK' && n === 'href') {
@@ -821,7 +717,7 @@
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
-      '\nVideo (' + (stats.abortHidden ? 'XHR-Modus' : 'fetch-Modus') + ', Strom: ' + stats.stream + '): ' + mediaInfo() +
+      '\nVideo (' + (stats.xhrMode ? 'XHR-Modus' : 'fetch-Modus') + '): ' + mediaInfo() +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
   // Infokasten nur im Test-Modus (App-Adresse mit ?debug=1), im normalen Betrieb unsichtbar
@@ -886,7 +782,9 @@
     }
   }
   applyDots();
-  w.addEventListener('keydown', function () { setTimeout(scanDots, 500); }, true);
+  w.addEventListener('keydown', function () {
+    if (dotScans < 30 && d.documentElement.className.indexOf('ytaf-remove-borders') !== -1) setTimeout(scanDots, 500);
+  }, true);
 
   // =====================================================================
   // Glas-Ergaenzung fuer "New Liquid Glass UI": Das Extended-Menue macht nur
