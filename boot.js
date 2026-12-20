@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.24-test1 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.25-test1 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -682,18 +682,19 @@
   // (Zahl nicht eindeutig gefunden, Ladefehler, 15 s Zeitlimit), laedt der
   // Player unveraendert wie bisher.
   // ---------------------------------------------------------------------
-  // 60 MiB brachten im TV-Test Quotenfehler. 45 MiB ist der hoechste Zielwert,
-  // keine gemessene Hardwaregrenze. Der Bonus bleibt unveraendert.
+  // 60 MiB brachten im TV-Test Quotenfehler. 50 MiB nur nach ausdruecklicher
+  // Auswahl. Der Bonus und die Regeln fuer frueheres Nachladen bleiben gleich.
   // Alte Einstellung "gross" zaehlt als Mittel.
   var BUF_SEL = menuCfg.n1troBuffer4k;
-  var BUF_BYTES = (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
+  var BUF_BYTES = BUF_SEL === 'test50' ? 52428800 :
+    (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
   stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
   // Optionaler Vergleich mit ?early=0. Ausschliesslich der SABR-Videotest im
   // bekannten Zweig darf bis zu eine Sekunde frueher positiv werden, wenn
   // allein das kleinere Audioziel bremst. Keine eigene Anfrage, kein Polling.
-  var earlyEnabled = BUF_SEL === 'mittel' && !/[?&]early=0(&|$)/.test(w.location.search || '');
+  var earlyEnabled = (BUF_SEL === 'mittel' || BUF_SEL === 'test50') && !/[?&]early=0(&|$)/.test(w.location.search || '');
   var earlyTimes = earlyEnabled && typeof WeakMap === 'function' ? new WeakMap() : null;
   function earlyVideo(s, pos, audio, video, common, videoMax) {
     try {
