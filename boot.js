@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.24-test1 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.23 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -147,16 +147,10 @@
   function relayMain() {
     'use strict';
     var reqs = {};
-    function post(m, t) {
-      try { if (t) parent.postMessage(m, '*', t); else parent.postMessage(m, '*'); }
-      catch (e) {
-        // Keine zweite 4K-Kopie erzeugen. Den Aufrufer bei Transferfehlern abschliessen.
-        if (m.t === 'done') try { parent.postMessage({ n1r: 1, id: m.id, t: 'error' }, '*'); } catch (ignore) {}
-      }
-    }
+    function post(m, t) { try { if (t) parent.postMessage(m, '*', t); else parent.postMessage(m, '*'); } catch (e) {} }
     function xhrReq(m) {
       var x = new XMLHttpRequest(); reqs[m.id] = x;
-      try { x.open(m.method, m.url, true); } catch (err) { delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'error' }); return; }
+      try { x.open(m.method, m.url, true); } catch (err) { post({ n1r: 1, id: m.id, t: 'error', msg: String(err) }); return; }
       x.responseType = (m.rt === 'arraybuffer' || m.rt === 'blob') ? 'arraybuffer' : 'text';
       if (m.timeout) x.timeout = m.timeout;
       x.withCredentials = !!m.wc;
@@ -181,9 +175,7 @@
         var a = reqs[m.id]; if (a) { delete reqs[m.id]; try { a.abort(); } catch (x) {} }
         return;
       }
-      if (m.t === 'req') {
-        try { xhrReq(m); } catch (err) { delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'error' }); }
-      }
+      if (m.t === 'req') xhrReq(m);
     });
     post({ n1r: 1, t: 'ready' });
   }
@@ -224,7 +216,7 @@
       return;
     }
     var fx = relayPending[m.id];
-    if (!fx || fx._rid !== m.id) return;
+    if (!fx) return;
     if (m.t === 'head') fx._head(m.status, m.st, m.hd, m.url);
     else if (m.t === 'prog') fx._progress(m.l, m.tt);
     else if (m.t === 'done') { delete relayPending[m.id]; fx._done(m.status, m.st, m.hd, m.url, m.r); }
@@ -241,18 +233,13 @@
   // Stocker-Diagnose (nur Infokasten): offene Video-Anfragen, Abbrueche, Fehler
   var mediaOpen = [], mStat = { abort: 0, fail: 0, bad: 0, lastBad: '' };
   function mediaStart(fx) {
-    fx._media = { loaded: -1 };
-    if (!showInfo) return;
-    var md = fx._media;
-    md.t0 = Date.now(); md.th = 0; md.via = fx._viaFetch ? 'fetch' : 'xhr'; md.m = fx._m || 'GET';
+    fx._media = { t0: Date.now(), th: 0, via: fx._viaFetch ? 'fetch' : 'xhr', m: fx._m || 'GET' };
     mediaOpen.push(fx._media);
     mediaActive++; if (mediaActive > mediaMaxPar) mediaMaxPar = mediaActive;
   }
   function mediaEnd(fx, bytes, ok, why) {
     var md = fx._media; if (!md) return;
-    fx._media = null;
-    if (!showInfo) return;
-    mediaActive = Math.max(0, mediaActive - 1);
+    fx._media = null; mediaActive = Math.max(0, mediaActive - 1);
     var oi = mediaOpen.indexOf(md); if (oi !== -1) mediaOpen.splice(oi, 1);
     if (!ok) {
       if (why === 'abort') mStat.abort++;
@@ -292,7 +279,6 @@
     this.onreadystatechange = this.onload = this.onerror = this.onabort = this.ontimeout =
       this.onloadstart = this.onloadend = this.onprogress = null;
     this._h = []; this._rh = ''; this._native = null; this._rid = 0; this._finished = false;
-    this._generation = 0; this._sending = false;
   }
   FX.UNSENT = FX.prototype.UNSENT = 0;
   FX.OPENED = FX.prototype.OPENED = 1;
@@ -312,10 +298,6 @@
   FX.prototype.dispatchEvent = function (ev) { this._fire(ev && ev.type, ev); return true; };
   FX.prototype._fire = function (type, extra) {
     var self = this;
-    // Bei jedem XHR entstehen mehrere Ereignisse. Ohne Empfaenger weder
-    // Ereignisobjekt noch Listener-Kopie anlegen.
-    var direct = self['on' + type], a = self._l[type];
-    if (typeof direct !== 'function' && (!a || !a.length)) return;
     var ev = {
       type: type, target: self, currentTarget: self, srcElement: self,
       loaded: (extra && extra.loaded) || 0, total: (extra && extra.total) || 0,
@@ -324,7 +306,8 @@
       preventDefault: function () {}, stopPropagation: function () {}, stopImmediatePropagation: function () {}
     };
     var list = [];
-    if (typeof direct === 'function') list.push(direct);
+    if (typeof self['on' + type] === 'function') list.push(self['on' + type]);
+    var a = self._l[type];
     if (a) list = list.concat(a);
     for (var i = 0; i < list.length; i++) {
       try {
@@ -333,25 +316,7 @@
       } catch (err) { setTimeout(function () { throw err; }, 0); }
     }
   };
-  // open() kann ein laufendes XHR wiederverwenden. Spaete Antworten duerfen
-  // niemals der neuen Anfrage zugestellt werden, auch nicht aus einem Callback.
-  function detachRequest(fx) {
-    var id = fx._rid, native = fx._native;
-    fx._rid = 0; fx._native = null; fx._sending = false; fx._body = null;
-    if (fx._media) mediaEnd(fx, 0, false, 'abort');
-    if (id && relayPending[id] === fx) {
-      delete relayPending[id];
-      if (relayReady) relayPost({ n1r: 1, t: 'abort', id: id });
-      else for (var i = relayQueue.length - 1; i >= 0; i--) {
-        if (relayQueue[i][0].id === id) relayQueue.splice(i, 1);
-      }
-    }
-    if (native) try { nAbort.call(native); } catch (e) {}
-  }
   FX.prototype.open = function (method, url, async) {
-    this._generation++;
-    detachRequest(this);
-    this._retried = false; this._histPublic = false;
     this._m = String(method || 'GET').toUpperCase();
     this._u = mapUrl(typeof url === 'string' ? url : String(url), true);
     this._async = async !== false;
@@ -385,24 +350,19 @@
   FX.prototype.getAllResponseHeaders = function () { return this._rh || ''; };
   FX.prototype.overrideMimeType = function () {};
   FX.prototype.send = function (body) {
-    if (this.readyState !== 1 || this._sending) throw new Error('InvalidStateError');
-    var gen = this._generation;
+    if (this.readyState !== 1) throw new Error('InvalidStateError');
     body = patchBody(this._u, body);
     var hk = histKind(this._u);
-    if (hk && !this._histPublic && !this._auth && currentBearer()) {
+    if (hk && !this._auth && currentBearer()) {
       this._h.push(['Authorization', currentBearer()]);
       this._histAdded = true;
     }
-    this._sending = true; this._body = body;
+    this._body = body;
     this._fire('loadstart');
-    if (gen !== this._generation || this._finished) return;
     if (MEDIA_RE.test(this._u)) mediaStart(this);
     var formData = typeof FormData !== 'undefined' && body instanceof FormData;
     if (RELAY_HOSTS.test(this._u) && this._async && !formData) this._sendRelay(body);
-    else try { this._sendNative(body); } catch (err) {
-      if (gen === this._generation) detachRequest(this);
-      throw err;
-    }
+    else this._sendNative(body);
   };
   function stripKey(u) {
     if (!strat.stripKey || u.indexOf('/youtubei/') === -1) return u;
@@ -426,45 +386,37 @@
     if (self._async && self.timeout) x.timeout = self.timeout;
     try { x.withCredentials = !!self.withCredentials; } catch (e) {}
     for (var i = 0; i < self._h.length; i++) { try { nSetHeader.call(x, self._h[i][0], self._h[i][1]); } catch (e) {} }
-    function current() { return self._native === x && !self._aborted && !self._finished; }
     x.onreadystatechange = function () {
-      if (!current()) return;
+      if (self._aborted) return;
       if (x.readyState === 2 || (x.readyState === 4 && self.readyState < 2)) self._head(x.status, x.statusText, x.getAllResponseHeaders(), x.responseURL);
     };
-    x.onprogress = function (ev) { if (current()) self._progress(ev.loaded, ev.lengthComputable ? ev.total : 0); };
+    x.onprogress = function (ev) { if (!self._aborted) self._progress(ev.loaded, ev.lengthComputable ? ev.total : 0); };
     x.onload = function () {
-      if (!current()) return;
+      if (self._aborted) return;
       var r;
       try { r = (x.responseType === '' || x.responseType === 'text') ? x.responseText : x.response; } catch (e) { r = x.response; }
       self._done(x.status, x.statusText, x.getAllResponseHeaders(), x.responseURL, r);
     };
-    x.onerror = function () { if (current()) self._fail('error'); };
-    x.ontimeout = function () { if (current()) self._fail('timeout'); };
+    x.onerror = function () { if (!self._aborted) self._fail('error'); };
+    x.ontimeout = function () { if (!self._aborted) self._fail('timeout'); };
     nSend.call(x, body === undefined ? null : body);
   };
   FX.prototype._head = function (status, st, hd, url) {
-    var gen = this._generation;
-    if (showInfo && this._media && !this._media.th) this._media.th = Date.now();
+    if (this._media && !this._media.th) this._media.th = Date.now();
     if (this._finished || this.readyState >= 2) return;
     // API-Antworten erst beim Abschluss melden (ermoeglicht unsichtbare Wiederholung)
     if (this._rid && isApi(this._u) && this._retryable !== false && !arguments[4]) return;
     this.status = status; this.statusText = st || ''; this._rh = hd || ''; this.responseURL = url || this._u;
     this.readyState = 2; this._fire('readystatechange');
-    if (gen !== this._generation || this._finished) return;
     this.readyState = 3; this._fire('readystatechange');
   };
   FX.prototype._progress = function (loaded, total) {
     if (this._finished) return;
-    var md = this._media;
-    if (md) {
-      if (loaded <= md.loaded) return;
-      md.loaded = loaded;
-    }
     this._fire('progress', { loaded: loaded, total: total });
   };
   FX.prototype._done = function (status, st, hd, url, r) {
     if (this._finished || this._aborted) return;
-    var gen = this._generation, media = !!this._media;
+    if (this._media) mediaEnd(this, r ? (r.byteLength || r.length || 0) : 0, status >= 200 && status < 300, 'HTTP ' + status);
     if (this._rid && status === 403 && isApi(this._u) && !strat.stripKey && /[?&]key=/.test(this._u) && !this._retried) {
       strat.stripKey = true;           // YouTube will den Key nicht -> ab jetzt immer ohne
       stats.mode = 'Relay ohne Key (auto)';
@@ -473,16 +425,7 @@
       return;
     }
     if (this.readyState < 2) this._head(status, st, hd, url, true);
-    if (gen !== this._generation || this._finished) return;
-    var size = (r && r.byteLength) || (typeof r === 'string' ? r.length : 0);
-    if (media) {
-      // relayMain meldet ggf. bereits das letzte Byte. Genau ein Fortschritt
-      // je neuem Zaehlerstand, noch waehrend LOADING. Kein kuenstliches Tempo.
-      this._progress(size, size);
-      if (gen !== this._generation || this._finished) return;
-      mediaEnd(this, size, status >= 200 && status < 300, 'HTTP ' + status);
-    }
-    this._finished = true; this._sending = false; this._native = null; this._rid = 0;
+    this._finished = true;
     this.status = status; this.statusText = st || ''; this._rh = hd || this._rh; this.responseURL = url || this.responseURL || this._u;
     var rt = this.responseType;
     if (rt === 'arraybuffer') { this.response = r; }
@@ -502,45 +445,38 @@
         sendHistory(this._m, this._u, this._body, false);   // einmal ohne Anmeldung wiederholen
       } else if (status >= 200 && status < 300) hist.ok++; else hist.fail++;
     }
-    this._body = null;
+    var size = (r && r.byteLength) || (typeof r === 'string' ? r.length : 0);
     this.readyState = 4;
-    if (!media) this._fire('progress', { loaded: size, total: size });
-    if (gen !== this._generation) return;
+    this._fire('progress', { loaded: size, total: size });
     this._fire('readystatechange');
-    if (gen !== this._generation) return;
     this._fire('load', { loaded: size, total: size });
-    if (gen !== this._generation) return;
     this._fire('loadend', { loaded: size, total: size });
   };
   FX.prototype._fail = function (kind) {
     if (this._finished || this._aborted) return;
     if (this._media) mediaEnd(this, 0, false, kind === 'timeout' ? 'Zeitlimit' : 'Netzfehler');
-    var gen = this._generation;
-    this._finished = true; this._sending = false; this._native = null; this._rid = 0; this._body = null;
+    this._finished = true;
     this.status = 0; this.statusText = '';
     if (isApi(this._u)) { stats.apiFail++; stats.last = kind + ' ' + this._u.split('?')[0].split('/').pop(); }
     if (histKind(this._u)) hist.fail++;
     this.readyState = 4;
     this._fire('readystatechange');
-    if (gen !== this._generation) return;
     this._fire(kind);
-    if (gen !== this._generation) return;
     this._fire('loadend');
   };
   FX.prototype.abort = function () {
     if (this._finished || this.readyState === 0 || this._aborted) return;
-    var gen = this._generation;
+    if (this._media) mediaEnd(this, 0, false, 'abort');
     this._aborted = true;
-    detachRequest(this);
+    if (this._rid && relayPending[this._rid]) { delete relayPending[this._rid]; relayPost({ n1r: 1, t: 'abort', id: this._rid }); }
+    if (this._native) { try { nAbort.call(this._native); } catch (e) {} }
     this._finished = true;
     this.status = 0;
     this.readyState = 4;
     this._fire('readystatechange');
-    if (gen !== this._generation) return;
     this._fire('abort');
-    if (gen !== this._generation) return;
     this._fire('loadend');
-    if (gen === this._generation) this.readyState = 0;
+    this.readyState = 0;
   };
   w.XMLHttpRequest = FX;
 
@@ -548,9 +484,6 @@
   function sendHistory(method, url, body, withAuth) {
     var x = new FX();
     x.open(method, url, true);
-    // Beim einmaligen Fallback darf send() die abgelehnte Anmeldung nicht
-    // erneut ergaenzen, sonst loest jede Ablehnung eine neue Anfrage aus.
-    x._histPublic = withAuth === false;
     x.withCredentials = true;
     var b = withAuth ? currentBearer() : null;
     if (b) { x._h.push(['Authorization', b]); x._histAdded = true; x._auth = true; }
@@ -682,70 +615,21 @@
   // (Zahl nicht eindeutig gefunden, Ladefehler, 15 s Zeitlimit), laedt der
   // Player unveraendert wie bisher.
   // ---------------------------------------------------------------------
-  // 60 MiB brachten im TV-Test Quotenfehler. 45 MiB ist der hoechste Zielwert,
-  // keine gemessene Hardwaregrenze. Der Bonus bleibt unveraendert.
+  // YouTube gibt vorne zusaetzlich so viel Vorrat, wie hinten mehr als 11 s liegt
+  // (html5_min_readbehind_secs=11) -> ohne "Gesehenes freigeben" wachsen hinten UND vorne.
+  // 60 MB vorne waren am TV zu viel ("Speicher voll" -> YouTube setzt neu an und
+  // verkleinert danach selbst seinen Puffer um je 20 %). Maximum daher 45 MB.
   // Alte Einstellung "gross" zaehlt als Mittel.
   var BUF_SEL = menuCfg.n1troBuffer4k;
   var BUF_BYTES = (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
   stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
-  // Optionaler Vergleich mit ?early=0. Ausschliesslich der SABR-Videotest im
-  // bekannten Zweig darf bis zu eine Sekunde frueher positiv werden, wenn
-  // allein das kleinere Audioziel bremst. Keine eigene Anfrage, kein Polling.
-  var earlyEnabled = BUF_SEL === 'mittel' && !/[?&]early=0(&|$)/.test(w.location.search || '');
-  var earlyTimes = earlyEnabled && typeof WeakMap === 'function' ? new WeakMap() : null;
-  function earlyVideo(s, pos, audio, video, common, videoMax) {
-    try {
-      if (!(video >= common && video < videoMax && video < common + 1000 &&
-            audio >= common && common >= 4000 && common <= 15000 && pos >= 5000)) return false;
-      var vd = s.videoData, loader = s.loader, track = s.videoTrack;
-      if (!vd || vd.isLivePlayback !== false || vd.isUpcoming || vd.isPremiere ||
-          !(vd.lengthSeconds * 1000 > pos + video + 2000) ||
-          !loader || loader.isSuspended || loader.isSeeking() ||
-          !track || track.da.info.video.qualityOrdinal !== 2160 ||
-          !s.policy || s.policy.oa !== BUF_BYTES) return false;
-      var now = Date.now(), prev = earlyTimes.get(s), end = pos + video;
-      // Ein unveraendertes Pufferende darf keine Folgeanfragen ausloesen.
-      if (prev && (now - prev.at < 5000 || (end < prev.end + 500 && pos >= prev.pos - 1000))) return false;
-      earlyTimes.set(s, { at: now, pos: pos, end: end });
-      return true;
-    } catch (ignore) { return false; }
-  }
-  function earlyCut(js) {
-    if (!earlyTimes) return -1;
-    // Nur an einer eindeutigen, bekannten Entscheidung ansetzen. Kontrollieren,
-    // dass getrennte Obergrenzen bereits berechnet und die Tracks zugeordnet sind.
-    var key = '.targetVideoReadaheadMs);g=Math.min(d,k);';
-    var at = js.indexOf(key);
-    if (at < 0 || js.indexOf(key, at + 1) !== -1) return -1;
-    var start = Math.max(0, at - 240), block = js.slice(start, at + 320);
-    var re = /d=Math\.min\(([\w$]+)\(a\.loader,a\.audioTrack\)\*\s*1E3,a\.B\.targetAudioReadaheadMs\);k=Math\.min\(\1\(a\.loader,a\.videoTrack\)\*\s*1E3,a\.B\.targetVideoReadaheadMs\);g=Math\.min\(d,k\);m=a\.N\.getCurrentTime\(\)\*1E3;l=[\w$]+\(a,m\);c=l\.[\w$]+;e=l\.[\w$]+;f=l\.[\w$]+;l=l\.[\w$]+;var n=!\(b==null\?0:b\.[\w$]+\)&&c<g,p=!\(b==null\?0:b\.[\w$]+\)&&e<g;if\(/;
-    var hit = re.exec(block);
-    if (!hit || js.slice(at, at + 1100).indexOf('.vac=e;') === -1 ||
-        js.slice(at, at + 1100).indexOf('.car=c;') === -1) return -1;
-    var cut = start + hit.index + hit[0].length - 7; // e<g;if(
-    return js.slice(cut, cut + 7) === 'e<g;if(' ? cut : -1;
-  }
   function patchPlayerJs(js) {
-    if (!BUF_BYTES) return null;
     var i = js.indexOf(BUF_OLD);
     if (i < 1 || js.indexOf(BUF_OLD, i + 1) !== -1) return null;           // genau einmal
-    if (js.charAt(i - 1) !== '=' || /[=<>!]/.test(js.charAt(i - 2)) ||
-        /[\w$.]/.test(js.charAt(i + BUF_OLD.length))) return null;
+    if (js.charAt(i - 1) !== '=' || /\d/.test(js.charAt(i + BUF_OLD.length))) return null;
     if (js.slice(Math.max(0, i - 120), i).indexOf('qualityOrdinal>1080') === -1) return null;
-    // Beide Stellen am Original suchen, den grossen Player nur einmal zusammensetzen.
-    if (earlyTimes && js.slice(i - 5, i) === 'a.oa=') {
-      try {
-        var cut = earlyCut(js);
-        if (cut > i + BUF_OLD.length) {
-          w.__n1troEarlyVideo = earlyVideo;
-          return js.slice(0, i) + BUF_BYTES + js.slice(i + BUF_OLD.length, cut) +
-            '(e<g||k>g&&e<k&&e<g+1000&&typeof window!=="undefined"&&' +
-            'typeof window.__n1troEarlyVideo==="function"&&window.__n1troEarlyVideo(a,m,c,e,g,k))' + js.slice(cut + 3);
-        }
-      } catch (ignore) {}
-    }
     return js.slice(0, i) + BUF_BYTES + js.slice(i + BUF_OLD.length);
   }
   w.__n1troPatchPlayerJs = patchPlayerJs;
@@ -757,18 +641,13 @@
       done = true; stats.buf = why + ' -> Standard';
       set.call(el, url);
     }
-    var timer = setTimeout(function () {
-      if (done) return;
-      try { x.abort(); } catch (e) {}
-      plain('Zeitlimit');
-    }, 15000);
+    var timer = setTimeout(function () { plain('Zeitlimit'); }, 15000);
     var x = new FX();
     x.open('GET', url, true);
     x.onload = function () {
       clearTimeout(timer);
       if (done) return;
       var js = x.status >= 200 && x.status < 300 ? x.responseText : '';
-      x.response = x.responseText = '';
       var out = js ? patchPlayerJs(js) : null;
       js = null;
       if (!out) { plain(x.status >= 200 && x.status < 300 ? 'Stelle nicht gefunden' : 'Ladefehler ' + x.status); return; }
@@ -776,19 +655,12 @@
       try { blobUrl = URL.createObjectURL(new Blob([out], { type: 'text/javascript' })); } catch (e) { plain('Blob-Fehler'); return; }
       out = null;
       done = true;
-      function release() {
-        el.removeEventListener('load', loaded, false);
-        el.removeEventListener('error', failed, false);
-        try { URL.revokeObjectURL(blobUrl); } catch (e) {}
-      }
-      function loaded() {
+      el.addEventListener('load', function () {
         stats.buf = Math.round(BUF_BYTES / 1048576) + ' MB aktiv';
-        release();
-      }
-      function failed() { stats.buf = 'Startfehler'; release(); }
-      el.addEventListener('load', loaded, false);
-      el.addEventListener('error', failed, false);
-      try { set.call(el, blobUrl); } catch (err) { release(); done = false; plain('Blob-Fehler'); }
+        setTimeout(function () { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }, 1000);
+      }, false);
+      el.addEventListener('error', function () { stats.buf = 'Startfehler'; }, false);
+      set.call(el, blobUrl);
     };
     x.onerror = x.ontimeout = function () { clearTimeout(timer); plain('Ladefehler'); };
     x.send();
@@ -811,7 +683,7 @@
   hookProp(w.HTMLImageElement, 'src', imgMap);
 
   // ---------------------------------------------------------------------
-  // Gesehenes freigeben (Menue "Gesehenes freigeben", Standard: aus)
+  // Gesehenes freigeben (Menue "Gesehenes freigeben", Standard: an)
   // Der TV-Browser behaelt schon gespieltes Video, bis SEIN Limit erreicht ist.
   // Der TV verkraftet aber weniger: bei hoher Datenrate (4K) laeuft er voll ->
   // YouTube setzt neu an (0 Frames) oder bricht ab. Deshalb entfernen wir Video,
@@ -832,8 +704,6 @@
     return p(x.getHours()) + ':' + p(x.getMinutes()) + ':' + p(x.getSeconds());
   }
   (function hookMse() {
-    // Bei beiden Schaltern AUS ersetzt boot.js keine MSE-Methoden.
-    if (!TRIM_ON && !showInfo) return;
     var MS = w.MediaSource, SB = w.SourceBuffer, ET = w.EventTarget && w.EventTarget.prototype;
     if (!MS || !SB || !MS.prototype.addSourceBuffer || !SB.prototype.appendBuffer || !SB.prototype.remove) return;
     var nAEL = (ET && ET.addEventListener) || SB.prototype.addEventListener;
