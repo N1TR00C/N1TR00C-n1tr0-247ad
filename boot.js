@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.20 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.21 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -688,15 +688,15 @@
   // Der TV-Browser behaelt schon gespieltes Video, bis SEIN Limit erreicht ist.
   // Der TV verkraftet aber weniger: bei hoher Datenrate (4K) laeuft er voll ->
   // YouTube setzt neu an (0 Frames) oder bricht ab. Deshalb entfernen wir Video,
-  // das mehr als 3 s zurueckliegt, selbst.
+  // das mehr als 3 s zurueckliegt, selbst (immer genau vor einem Keyframe).
   // Kollisionsfrei: entfernt wird nur INNERHALB eines appendBuffer-Aufrufs des
   // Players; seine Daten werden direkt danach angehaengt. Die Ereignisse des
   // Entfernens sieht der Player nicht - fuer ihn sieht es aus wie ein normales
   // Anhaengen. Ton wird nicht angefasst (klein).
   // ---------------------------------------------------------------------
   var TRIM_ON = menuCfg.n1troTrimBehind !== false;
-  var TRIM_KEEP = 3, TRIM_MIN = 3, TRIM_GAP = 3000;   // behaelt 3 s zurueck, entfernt ab 6 s
-  stats.trim = 0; stats.trimLast = ''; stats.quota = 0; stats.quotaAt = '';
+  var TRIM_KEEP = 3, TRIM_MIN = 2, TRIM_GAP = 3000;   // schneidet am letzten Keyframe, der >= 3 s zurueckliegt
+  stats.trim = 0; stats.trimLast = ''; stats.quota = 0; stats.quotaAt = ''; stats.kf = 0;
   function clock(t) {
     var x = new Date(t);
     function p(n) { return (n < 10 ? '0' : '') + n; }
@@ -729,15 +729,83 @@
       }
       return n === 1 ? one : null;
     }
+    // Entfernen geht im Browser immer bis zum NAECHSTEN Keyframe weiter. YouTube-4K hat
+    // teils nur alle ~10 s einen Keyframe -> "bis 3 s zurueck" loeschte sonst Teile, die
+    // gerade laufen (Puffer zeigt 0). Darum merken wir uns die Keyframes (Anfang jedes
+    // WebM-Clusters) und schneiden nur genau davor.
+    function u8(x) {
+      try {
+        if (x instanceof ArrayBuffer) return new Uint8Array(x);
+        if (x && x.buffer instanceof ArrayBuffer) return new Uint8Array(x.buffer, x.byteOffset, x.byteLength);
+      } catch (e) {}
+      return null;
+    }
+    function vint(b, p) {                       // EBML-Laenge: [Wert, Bytes]
+      if (p >= b.length) return null;
+      var first = b[p], len = 1, mask = 0x80;
+      while (len <= 8 && !(first & mask)) { len++; mask >>= 1; }
+      if (len > 8 || p + len > b.length) return null;
+      var v = first & (mask - 1);
+      for (var i = 1; i < len; i++) v = v * 256 + b[p + i];
+      return [v, len];
+    }
+    function uint(b, p, n) { var v = 0; for (var i = 0; i < n; i++) v = v * 256 + b[p + i]; return v; }
+    function noteSegment(sb, data) {
+      var b = u8(data);
+      if (!b || b.length < 16) return;
+      if (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) {   // Init-Segment (neues Format)
+        sb.__n1kf = [];
+        var lim = Math.min(b.length - 8, 8192);
+        for (var i = 0; i < lim; i++) {
+          if (b[i] === 0x2A && b[i + 1] === 0xD7 && b[i + 2] === 0xB1) {         // TimecodeScale
+            var s1 = vint(b, i + 3);
+            if (s1 && s1[0] >= 1 && s1[0] <= 8) sb.__n1tcs = uint(b, i + 3 + s1[1], s1[0]) / 1e9;
+            break;
+          }
+        }
+        return;
+      }
+      if (!(b[0] === 0x1F && b[1] === 0x43 && b[2] === 0xB6 && b[3] === 0x75)) return;   // nur Cluster-Anfang
+      var cs = vint(b, 4); if (!cs) return;
+      var p = 4 + cs[1];
+      if (b[p] !== 0xE7) return;                                            // Timecode zuerst
+      var ts = vint(b, p + 1); if (!ts || ts[0] < 1 || ts[0] > 8) return;
+      var tc = uint(b, p + 1 + ts[1], ts[0]);
+      p = p + 1 + ts[1] + ts[0];
+      for (var k = 0; k < 3 && p < b.length - 8; k++) {                     // erster Block: Keyframe?
+        var id = b[p];
+        if (id === 0xA7 || id === 0xAB) { var es = vint(b, p + 1); if (!es) return; p += 1 + es[1] + es[0]; continue; }
+        if (id !== 0xA3) return;                                            // nur SimpleBlock auswerten
+        var bs = vint(b, p + 1); if (!bs) return;
+        var q = p + 1 + bs[1], tn = vint(b, q); if (!tn) return;
+        q += tn[1];
+        if (q + 2 >= b.length) return;
+        var rel = (b[q] << 8) | b[q + 1]; if (rel & 0x8000) rel -= 0x10000;
+        if (!(b[q + 2] & 0x80)) return;                                     // kein Keyframe
+        var scale = sb.__n1tcs || 0.001;
+        var t = (tc + rel) * scale + (sb.timestampOffset || 0);
+        var kf = sb.__n1kf || (sb.__n1kf = []);
+        if (kf.indexOf(t) === -1) { kf.push(t); stats.kf++; if (kf.length > 80) kf.shift(); }
+        return;
+      }
+    }
     function trimRange(sb) {
       var now = Date.now();
       if (now - (sb.__n1last || 0) < TRIM_GAP) return null;
+      var kf = sb.__n1kf;
+      if (!kf || !kf.length) return null;
       var v = videoFor(sb.__n1ms);
       if (!v || v.seeking || v.readyState < 2) return null;
       var b;
       try { b = sb.buffered; } catch (e) { return null; }
       if (!b || !b.length) return null;
-      var start = b.start(0), end = v.currentTime - TRIM_KEEP;
+      var start = b.start(0), limit = v.currentTime - TRIM_KEEP, cut = -1;
+      for (var i = kf.length - 1; i >= 0; i--) {
+        if (kf[i] < start - 1) { kf.splice(i, 1); continue; }               // alte Eintraege weg
+        if (kf[i] <= limit && kf[i] > cut) cut = kf[i];
+      }
+      if (cut < 0) return null;
+      var end = cut - 0.01;                                                 // knapp VOR dem Keyframe
       if (!(end - start >= TRIM_MIN)) return null;
       sb.__n1last = now;
       return [start, end];
@@ -792,6 +860,7 @@
       return sb;
     };
     SB.prototype.appendBuffer = function (data) {
+      if (TRIM_ON && this.__n1vid) { try { noteSegment(this, data); } catch (e) {} }
       if (TRIM_ON && this.__n1vid && !this.updating && !this.__n1busy) {
         var cut = trimRange(this), copy = cut && copyData(data);
         if (copy) {
@@ -967,7 +1036,7 @@
       '\nVideo-Anfragen: Abbrueche ' + mStat.abort + ' | Fehler ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') + ' | Neu geladen ' + vd.loads +
       '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') + ' | JS-Speicher ' + memInfo() +
-      '\nGesehenes freigeben: ' + (TRIM_ON ? 'an, ' + stats.trim + 'x' + (stats.trimLast ? ' (zuletzt ' + stats.trimLast + ')' : '') : 'aus');
+      '\nGesehenes freigeben: ' + (TRIM_ON ? 'an, ' + stats.trim + 'x' + (stats.trimLast ? ' (zuletzt ' + stats.trimLast + ')' : '') + ' | Keyframes erkannt: ' + stats.kf : 'aus');
   }
   var started = Date.now(), box = null, boxTimer = null;
   function showBox() {
