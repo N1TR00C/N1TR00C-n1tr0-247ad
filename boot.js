@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.17 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.19 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -230,14 +230,22 @@
   // =====================================================================
   // Video-Lade-Messung (nur Anzeige im Infokasten): googlevideo-Anfragen
   var MEDIA_RE = /googlevideo\.com\/videoplayback/i, mediaLog = [], mediaActive = 0, mediaMaxPar = 0;
+  // Stocker-Diagnose (nur Infokasten): offene Video-Anfragen, Abbrueche, Fehler
+  var mediaOpen = [], mStat = { abort: 0, fail: 0, bad: 0, lastBad: '' };
   function mediaStart(fx) {
     fx._media = { t0: Date.now(), th: 0, via: fx._viaFetch ? 'fetch' : 'xhr', m: fx._m || 'GET' };
+    mediaOpen.push(fx._media);
     mediaActive++; if (mediaActive > mediaMaxPar) mediaMaxPar = mediaActive;
   }
-  function mediaEnd(fx, bytes, ok) {
+  function mediaEnd(fx, bytes, ok, why) {
     var md = fx._media; if (!md) return;
     fx._media = null; mediaActive = Math.max(0, mediaActive - 1);
-    if (!ok) return;
+    var oi = mediaOpen.indexOf(md); if (oi !== -1) mediaOpen.splice(oi, 1);
+    if (!ok) {
+      if (why === 'abort') mStat.abort++;
+      else { if (/^HTTP/.test(why || '')) mStat.bad++; else mStat.fail++; mStat.lastBad = (why || '?') + ' nach ' + (Date.now() - md.t0) + ' ms'; }
+      return;
+    }
     md.td = Date.now(); md.b = bytes || 0; if (!md.th) md.th = md.td;
     mediaLog.push(md); if (mediaLog.length > 20) mediaLog.shift();
   }
@@ -248,7 +256,9 @@
       var e = mediaLog[i]; b += e.b; tx += Math.max(1, e.td - e.th); tot += Math.max(1, e.td - e.t0); ttfb += e.th - e.t0;
       if (kinds.indexOf(e.via) === -1) kinds.push(e.via);
     }
-    var span = Math.max(1, mediaLog[n - 1].td - mediaLog[0].t0);
+    var span = Math.max(1, mediaLog[n - 1].td - mediaLog[0].t0), slow = 0;
+    for (var j = 0; j < n; j++) slow = Math.max(slow, mediaLog[j].td - mediaLog[j].t0);
+    stats.slow = slow;
     return n + 'x ' + kinds.join('+') + ' ' + mediaLog[n - 1].m + ' | Schnitt ' + Math.round(b / n / 1024) + ' KB' +
       ' | Wartezeit ' + Math.round(ttfb / n) + ' ms\nVideo-Speed: Uebertragung ' + Math.round(b * 8 / tx / 1000) + ' Mbit/s | pro Anfrage ' +
       Math.round(b * 8 / tot / 1000) + ' | real ' + Math.round(b * 8 / span / 1000) + ' Mbit/s | parallel max ' + mediaMaxPar;
@@ -406,7 +416,7 @@
   };
   FX.prototype._done = function (status, st, hd, url, r) {
     if (this._finished || this._aborted) return;
-    if (this._media) mediaEnd(this, r ? (r.byteLength || r.length || 0) : 0, status >= 200 && status < 300);
+    if (this._media) mediaEnd(this, r ? (r.byteLength || r.length || 0) : 0, status >= 200 && status < 300, 'HTTP ' + status);
     if (this._rid && status === 403 && isApi(this._u) && !strat.stripKey && /[?&]key=/.test(this._u) && !this._retried) {
       strat.stripKey = true;           // YouTube will den Key nicht -> ab jetzt immer ohne
       stats.mode = 'Relay ohne Key (auto)';
@@ -444,7 +454,7 @@
   };
   FX.prototype._fail = function (kind) {
     if (this._finished || this._aborted) return;
-    if (this._media) mediaEnd(this, 0, false);
+    if (this._media) mediaEnd(this, 0, false, kind === 'timeout' ? 'Zeitlimit' : 'Netzfehler');
     this._finished = true;
     this.status = 0; this.statusText = '';
     if (isApi(this._u)) { stats.apiFail++; stats.last = kind + ' ' + this._u.split('?')[0].split('/').pop(); }
@@ -456,7 +466,7 @@
   };
   FX.prototype.abort = function () {
     if (this._finished || this.readyState === 0 || this._aborted) return;
-    if (this._media) mediaEnd(this, 0, false);
+    if (this._media) mediaEnd(this, 0, false, 'abort');
     this._aborted = true;
     if (this._rid && relayPending[this._rid]) { delete relayPending[this._rid]; relayPost({ n1r: 1, t: 'abort', id: this._rid }); }
     if (this._native) { try { nAbort.call(this._native); } catch (e) {} }
@@ -666,6 +676,131 @@
     });
   })();
   hookProp(w.HTMLImageElement, 'src', imgMap);
+
+  // ---------------------------------------------------------------------
+  // Gesehenes freigeben (Menue "Gesehenes freigeben", Standard: an)
+  // Der TV-Browser behaelt schon gespieltes Video, bis SEIN Limit erreicht ist.
+  // Der TV verkraftet aber weniger: bei hoher Datenrate (4K) laeuft er voll ->
+  // YouTube setzt neu an (0 Frames) oder bricht ab. Deshalb entfernen wir Video,
+  // das mehr als 3 s zurueckliegt, selbst.
+  // Kollisionsfrei: entfernt wird nur INNERHALB eines appendBuffer-Aufrufs des
+  // Players; seine Daten werden direkt danach angehaengt. Die Ereignisse des
+  // Entfernens sieht der Player nicht - fuer ihn sieht es aus wie ein normales
+  // Anhaengen. Ton wird nicht angefasst (klein).
+  // ---------------------------------------------------------------------
+  var TRIM_ON = menuCfg.n1troTrimBehind !== false;
+  var TRIM_KEEP = 3, TRIM_MIN = 3, TRIM_GAP = 3000;   // behaelt 3 s zurueck, entfernt ab 6 s
+  stats.trim = 0; stats.trimLast = ''; stats.quota = 0; stats.quotaAt = '';
+  function clock(t) {
+    var x = new Date(t);
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return p(x.getHours()) + ':' + p(x.getMinutes()) + ':' + p(x.getSeconds());
+  }
+  (function hookMse() {
+    var MS = w.MediaSource, SB = w.SourceBuffer, ET = w.EventTarget && w.EventTarget.prototype;
+    if (!MS || !SB || !MS.prototype.addSourceBuffer || !SB.prototype.appendBuffer || !SB.prototype.remove) return;
+    var nAEL = (ET && ET.addEventListener) || SB.prototype.addEventListener;
+    var nREL = (ET && ET.removeEventListener) || SB.prototype.removeEventListener;
+    var oAdd = MS.prototype.addSourceBuffer, oAppend = SB.prototype.appendBuffer;
+    var oRemove = SB.prototype.remove, oAbort = SB.prototype.abort;
+    function isQuota(e) { return e && (e.name === 'QuotaExceededError' || e.code === 22); }
+    function noteQuota() { stats.quota++; stats.quotaAt = clock(Date.now()); }
+    // MediaSource -> <video> zuordnen (fuer die aktuelle Abspielzeit)
+    if (w.URL && URL.createObjectURL) {
+      var oCreate = URL.createObjectURL;
+      URL.createObjectURL = function (obj) {
+        var u = oCreate.apply(URL, arguments);
+        try { if (obj instanceof MS) obj.__n1url = u; } catch (e) {}
+        return u;
+      };
+    }
+    function videoFor(ms) {
+      var vids = d.getElementsByTagName('video'), one = null, n = 0;
+      for (var i = 0; i < vids.length; i++) {
+        var v = vids[i];
+        if ((ms && ms.__n1url && v.currentSrc === ms.__n1url) || v.srcObject === ms) return v;
+        if (v.readyState > 0) { one = v; n++; }
+      }
+      return n === 1 ? one : null;
+    }
+    function trimRange(sb) {
+      var now = Date.now();
+      if (now - (sb.__n1last || 0) < TRIM_GAP) return null;
+      var v = videoFor(sb.__n1ms);
+      if (!v || v.seeking || v.readyState < 2) return null;
+      var b;
+      try { b = sb.buffered; } catch (e) { return null; }
+      if (!b || !b.length) return null;
+      var start = b.start(0), end = v.currentTime - TRIM_KEEP;
+      if (!(end - start >= TRIM_MIN)) return null;
+      sb.__n1last = now;
+      return [start, end];
+    }
+    function copyData(x) {
+      try {
+        if (x instanceof ArrayBuffer) return x.slice(0);
+        if (x && x.buffer instanceof ArrayBuffer) return new Uint8Array(x.buffer, x.byteOffset, x.byteLength).slice();
+      } catch (e) {}
+      return null;
+    }
+    // Ende des Entfernens: Player-Daten anhaengen, Ereignis vor dem Player verbergen
+    function onTrimEnd(e) {
+      if (!this.__n1busy) return;
+      this.__n1busy = false;
+      var data = this.__n1pend, aborted = this.__n1abort;
+      this.__n1pend = null; this.__n1abort = false;
+      if (aborted) return;                 // Player hat abgebrochen: er soll dieses Ende sehen
+      if (e) e.__n1skip = true;
+      if (!data) return;
+      try { oAppend.call(this, data); }
+      catch (err) {
+        if (isQuota(err)) noteQuota();
+        var sb = this;                     // wie ein fehlgeschlagenes Anhaengen melden
+        setTimeout(function () { try { sb.dispatchEvent(new Event('error')); sb.dispatchEvent(new Event('updateend')); } catch (x) {} }, 0);
+      }
+    }
+    var EVT = { updatestart: 1, update: 1, updateend: 1 };
+    if (TRIM_ON) {
+      SB.prototype.addEventListener = function (type, fn, opt) {
+        if (EVT[type] === 1 && typeof fn === 'function') {
+          if (!fn.__n1w) fn.__n1w = function (e) { if ((e && e.__n1skip) || this.__n1busy) return; return fn.apply(this, arguments); };
+          return nAEL.call(this, type, fn.__n1w, opt);
+        }
+        return nAEL.call(this, type, fn, opt);
+      };
+      SB.prototype.removeEventListener = function (type, fn, opt) {
+        return nREL.call(this, type, (EVT[type] === 1 && fn && fn.__n1w) ? fn.__n1w : fn, opt);
+      };
+      if (oAbort) SB.prototype.abort = function () {
+        if (this.__n1busy) { this.__n1pend = null; this.__n1abort = true; return; }
+        return oAbort.apply(this, arguments);
+      };
+    }
+    MS.prototype.addSourceBuffer = function (mime) {
+      var sb = oAdd.apply(this, arguments);
+      try {
+        sb.__n1ms = this;
+        sb.__n1vid = /^video\//i.test(String(mime || ''));
+        if (TRIM_ON) nAEL.call(sb, 'updateend', onTrimEnd, false);   // vor dem Player registriert
+      } catch (e) {}
+      return sb;
+    };
+    SB.prototype.appendBuffer = function (data) {
+      if (TRIM_ON && this.__n1vid && !this.updating && !this.__n1busy) {
+        var cut = trimRange(this), copy = cut && copyData(data);
+        if (copy) {
+          this.__n1busy = true; this.__n1pend = copy;
+          try {
+            oRemove.call(this, cut[0], cut[1]);
+            stats.trim++; stats.trimLast = (cut[1] - cut[0]).toFixed(0) + ' s um ' + clock(Date.now());
+            return;
+          } catch (e) { this.__n1busy = false; this.__n1pend = null; }
+        }
+      }
+      try { return oAppend.apply(this, arguments); }
+      catch (e) { if (isQuota(e)) noteQuota(); throw e; }
+    };
+  })();
   hookProp(w.HTMLIFrameElement, 'src', mapAsset);
 
   var fontCache = {};
@@ -759,6 +894,7 @@
     if (stats.errors.length >= 3) return;
     var t = e && e.target;
     if (t && t !== w && t.tagName && /doubleclick\.net|googlesyndication|googleadservices|\/pagead\//.test(String(t.src || t.href || ''))) return; // Werbung, absichtlich blockiert
+    if (t && t.tagName === 'VIDEO') return; // eigene Zeile "Video-Fehler"
     if (t && t !== w && t.tagName) {
       stats.errors.push('Laden fehlgeschlagen: ' + t.tagName + ' ' + String(t.src || t.href || '').replace(/^https?:\/\//, '').slice(0, 60));
     } else {
@@ -766,6 +902,67 @@
     }
   }
   if (showInfo) w.addEventListener('error', onErr, true);
+
+  // ---------------------------------------------------------------------
+  // Stocker-Diagnose (nur mit Infokasten): Was war los, als das Bild stand?
+  //  - Stocker = Video wartet auf Daten (nicht direkt nach Vorspulen/Skip)
+  //  - Momentaufnahme: offene Video-Anfragen (wie lange schon), Vorrat, JS-Speicher
+  //  - Video-Fehler, "Speicher voll" (Anhaengen abgelehnt), Neu-Laden des Videos
+  // ---------------------------------------------------------------------
+  var vd = { stall: 0, lastSeek: 0, snap: '', stallAt: 0, err: '', loads: 0 };
+  stats.slow = 0;
+  function hms(t) {
+    var x = new Date(t);
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return p(x.getHours()) + ':' + p(x.getMinutes()) + ':' + p(x.getSeconds());
+  }
+  function memInfo() {
+    var m = w.performance && w.performance.memory;
+    if (!m || !m.jsHeapSizeLimit) return 'n/a';
+    return Math.round(m.usedJSHeapSize / 1048576) + '/' + Math.round(m.jsHeapSizeLimit / 1048576) + ' MB';
+  }
+  function aheadOf(v) {
+    try {
+      var b = v.buffered, t = v.currentTime;
+      for (var i = 0; i < b.length; i++) if (b.start(i) <= t + 0.3 && b.end(i) >= t) return Math.max(0, b.end(i) - t);
+    } catch (e) {}
+    return 0;
+  }
+  function openInfo() {
+    if (!mediaOpen.length) return 'keine Anfrage offen';
+    var now = Date.now(), old = 0;
+    for (var i = 0; i < mediaOpen.length; i++) old = Math.max(old, now - mediaOpen[i].t0);
+    return mediaOpen.length + ' Anfrage offen seit ' + (old / 1000).toFixed(1) + ' s';
+  }
+  function isVid(e) { return e && e.target && e.target.tagName === 'VIDEO'; }
+  if (showInfo) {
+    d.addEventListener('seeking', function (e) { if (isVid(e)) vd.lastSeek = Date.now(); }, true);
+    d.addEventListener('waiting', function (e) {
+      if (!isVid(e)) return;
+      var v = e.target;
+      if (Date.now() - vd.lastSeek < 2000 || v.currentTime < 1) return;
+      vd.stall++; vd.stallAt = Date.now();
+      vd.snap = hms(vd.stallAt) + ', ' + openInfo() + ', Vorrat ' + aheadOf(v).toFixed(1) + ' s, JS ' + memInfo();
+    }, true);
+    d.addEventListener('playing', function (e) {
+      if (!isVid(e) || !vd.stallAt) return;
+      vd.snap += ', Dauer ' + ((Date.now() - vd.stallAt) / 1000).toFixed(1) + ' s';
+      vd.stallAt = 0;
+    }, true);
+    d.addEventListener('error', function (e) {
+      if (!isVid(e) || !e.target.error) return;
+      var er = e.target.error;
+      vd.err = hms(Date.now()) + ' Code ' + er.code + (er.message ? ' ' + String(er.message).slice(0, 70) : '');
+    }, true);
+    d.addEventListener('loadstart', function (e) { if (isVid(e)) vd.loads++; }, true);
+  }
+  function stallInfo() {
+    return '\nStocker: ' + vd.stall + (vd.snap ? ' | letzter: ' + vd.snap : '') +
+      '\nVideo-Anfragen: Abbrueche ' + mStat.abort + ' | Fehler ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
+      ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') + ' | Neu geladen ' + vd.loads +
+      '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') + ' | JS-Speicher ' + memInfo() +
+      '\nGesehenes freigeben: ' + (TRIM_ON ? 'an, ' + stats.trim + 'x' + (stats.trimLast ? ' (zuletzt ' + stats.trimLast + ')' : '') : 'aus');
+  }
   var started = Date.now(), box = null, boxTimer = null;
   function showBox() {
     var keep = showInfo || (stats.apiFail > 0 && stats.apiOk === 0);
@@ -788,7 +985,7 @@
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
-      '\nVideo (' + (stats.xhrMode ? 'XHR-Modus' : 'fetch-Modus') + '): ' + mediaInfo() +
+      '\nVideo (' + (stats.xhrMode ? 'XHR-Modus' : 'fetch-Modus') + '): ' + mediaInfo() + stallInfo() +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
   // Infokasten nur im Test-Modus (App-Adresse mit ?debug=1), im normalen Betrieb unsichtbar

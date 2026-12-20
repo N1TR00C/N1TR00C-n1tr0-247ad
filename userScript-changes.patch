@@ -4,7 +4,7 @@
 #           Ergebnis: dist/webOSUserScripts/userScript.js
 
 diff --git a/src/config.js b/src/config.js
-index e2c3c76..48764f1 100644
+index e2c3c76..99a8c43 100644
 --- a/src/config.js
 +++ b/src/config.js
 @@ -74,6 +74,19 @@ export const sbModesHighlight = {
@@ -27,7 +27,7 @@ index e2c3c76..48764f1 100644
  export const forcePreviewModes = {
    disabled: 'Disabled',
    force_on: 'Force On',
-@@ -137,7 +150,10 @@ const configOptions = new Map([
+@@ -137,7 +150,11 @@ const configOptions = new Map([
    ['forceHighResVideo', { default: false, desc: 'Force Max Quality' }],
    ['forceVideoCodec', { default: 'auto', desc: 'Force Video Codec' }],
    //['enablePlaybackSpeed', { default: true, desc: 'Playback Speed Control' }],
@@ -35,12 +35,13 @@ index e2c3c76..48764f1 100644
 +  ['disableNotifications', { default: false, desc: 'Disable Notifications' }],
 +  ['n1troUiMode', { default: 'animation', desc: 'UI-Modus' }],
 +  ['n1troInfoBox', { default: false, desc: 'N1TR0 Infokasten (Diagnose)' }],
-+  ['n1troBuffer4k', { default: 'standard', desc: '4K-Puffer' }]
++  ['n1troBuffer4k', { default: 'standard', desc: '4K-Puffer' }],
++  ['n1troTrimBehind', { default: true, desc: 'Gesehenes freigeben' }]
  ]);
  
  // Register shortcut keys 0-9
 diff --git a/src/ui.js b/src/ui.js
-index 707caea..381bd91 100644
+index 707caea..25e7401 100644
 --- a/src/ui.js
 +++ b/src/ui.js
 @@ -1,7 +1,7 @@
@@ -52,7 +53,7 @@ index 707caea..381bd91 100644
  import './ui.css';
  import './auto-login.js';
  import './return-dislike.js';
-@@ -664,6 +664,17 @@ function createOptionsPanel() {
+@@ -664,6 +664,19 @@ function createOptionsPanel() {
      }
  
      pageUITweaks.appendChild(createSection('Player UI Tweaks', playerUITweaks));
@@ -65,7 +66,9 @@ index 707caea..381bd91 100644
 +      createConfigCheckbox('n1troInfoBox'),
 +      hint('Zeigt unten links Verbindung, Fehler und Verlauf an | Gilt nach App-Neustart'),
 +      createCycleControl('n1troBuffer4k', configGetDesc('n1troBuffer4k'), Object.keys(n1troBuffer4kModes), n1troBuffer4kModes),
-+      hint('Vorrat fuer 1440p/4K: Mittel = ca. 13 s statt 10 s bei 4K60, braucht mehr Speicher | Bei Haengern zurueck auf Standard | Gilt nach App-Neustart')
++      hint('Vorrat fuer 1440p/4K: Mittel = ca. 13 s statt 10 s bei 4K60, braucht mehr Speicher | Bei Haengern zurueck auf Standard | Gilt nach App-Neustart'),
++      createConfigCheckbox('n1troTrimBehind'),
++      hint('Gibt schon geschautes Video (aelter als 3 s) frei, damit 4K mit hoher Datenrate nicht haengt | Gilt nach App-Neustart')
 +    ]));
    
      elmContainer.appendChild(pageUITweaks);
