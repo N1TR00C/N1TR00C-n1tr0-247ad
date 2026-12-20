@@ -4,7 +4,7 @@
 #           Ergebnis: dist/webOSUserScripts/userScript.js
 
 diff --git a/src/config.js b/src/config.js
-index e2c3c76..f8d7076 100644
+index e2c3c76..3e78cd0 100644
 --- a/src/config.js
 +++ b/src/config.js
 @@ -74,6 +74,19 @@ export const sbModesHighlight = {
@@ -36,12 +36,12 @@ index e2c3c76..f8d7076 100644
 +  ['n1troUiMode', { default: 'animation', desc: 'UI-Modus' }],
 +  ['n1troInfoBox', { default: false, desc: 'N1TR0 Infokasten (Diagnose)' }],
 +  ['n1troBuffer4k', { default: 'standard', desc: '4K-Puffer' }],
-+  ['n1troTrimBehind', { default: true, desc: 'Gesehenes freigeben' }]
++  ['n1troTrimBehind', { default: false, desc: 'Gesehenes freigeben (Test)' }]
  ]);
  
  // Register shortcut keys 0-9
 diff --git a/src/ui.js b/src/ui.js
-index 707caea..78a26a5 100644
+index 707caea..cc8ff41 100644
 --- a/src/ui.js
 +++ b/src/ui.js
 @@ -1,7 +1,7 @@
@@ -68,7 +68,7 @@ index 707caea..78a26a5 100644
 +      createCycleControl('n1troBuffer4k', configGetDesc('n1troBuffer4k'), Object.keys(n1troBuffer4kModes), n1troBuffer4kModes),
 +      hint('Vorrat fuer 1440p/4K | Zeigt der Infokasten "Speicher voll" ueber 0: zurueck auf Standard | Gilt nach App-Neustart'),
 +      createConfigCheckbox('n1troTrimBehind'),
-+      hint('Gibt schon geschautes Video (aelter als 3 s) frei, damit 4K mit hoher Datenrate nicht haengt | Gilt nach App-Neustart')
++      hint('Test: gibt schon geschautes Video frei | Bei Haengern wieder ausschalten | Gilt nach App-Neustart')
 +    ]));
    
      elmContainer.appendChild(pageUITweaks);

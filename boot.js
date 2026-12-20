@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.22 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.23 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -693,7 +693,9 @@
   // Entfernens sieht der Player nicht - fuer ihn sieht es aus wie ein normales
   // Anhaengen. Ton wird nicht angefasst (klein).
   // ---------------------------------------------------------------------
-  var TRIM_ON = menuCfg.n1troTrimBehind !== false;
+  // Seit v0.7.23 nur noch auf ausdruecklichen Wunsch (Test): am TV hing der Player
+  // mehrfach kurz nach einer Freigabe ohne neue Anfrage.
+  var TRIM_ON = menuCfg.n1troTrimBehind === true;
   var TRIM_KEEP = 3, TRIM_MIN = 2, TRIM_GAP = 3000;   // schneidet am letzten Keyframe, der >= 3 s zurueckliegt
   stats.trim = 0; stats.trimLast = ''; stats.quota = 0; stats.quotaAt = ''; stats.kf = 0;
   function clock(t) {
