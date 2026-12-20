@@ -4,10 +4,10 @@
 #           Ergebnis: dist/webOSUserScripts/userScript.js
 
 diff --git a/src/config.js b/src/config.js
-index e2c3c76..e268c43 100644
+index e2c3c76..48764f1 100644
 --- a/src/config.js
 +++ b/src/config.js
-@@ -74,6 +74,20 @@ export const sbModesHighlight = {
+@@ -74,6 +74,19 @@ export const sbModesHighlight = {
    disable: 'Disable'
  };
  
@@ -21,14 +21,13 @@ index e2c3c76..e268c43 100644
 +// N1TR0: Video-Puffer fuer Aufloesungen ueber 1080p (wird beim App-Start von boot.js gelesen)
 +export const n1troBuffer4kModes = {
 +  standard: 'Standard (35 MB)',
-+  gross: 'Gross (60 MB)',
-+  sehrgross: 'Sehr gross (100 MB, Test)'
++  mittel: 'Mittel (45 MB, Test)'
 +};
 +
  export const forcePreviewModes = {
    disabled: 'Disabled',
    force_on: 'Force On',
-@@ -137,7 +151,10 @@ const configOptions = new Map([
+@@ -137,7 +150,10 @@ const configOptions = new Map([
    ['forceHighResVideo', { default: false, desc: 'Force Max Quality' }],
    ['forceVideoCodec', { default: 'auto', desc: 'Force Video Codec' }],
    //['enablePlaybackSpeed', { default: true, desc: 'Playback Speed Control' }],
@@ -41,7 +40,7 @@ index e2c3c76..e268c43 100644
  
  // Register shortcut keys 0-9
 diff --git a/src/ui.js b/src/ui.js
-index 707caea..7670579 100644
+index 707caea..381bd91 100644
 --- a/src/ui.js
 +++ b/src/ui.js
 @@ -1,7 +1,7 @@
@@ -66,7 +65,7 @@ index 707caea..7670579 100644
 +      createConfigCheckbox('n1troInfoBox'),
 +      hint('Zeigt unten links Verbindung, Fehler und Verlauf an | Gilt nach App-Neustart'),
 +      createCycleControl('n1troBuffer4k', configGetDesc('n1troBuffer4k'), Object.keys(n1troBuffer4kModes), n1troBuffer4kModes),
-+      hint('Vorrat fuer 1440p/4K: Gross = ca. 17 s statt 10 s bei 4K60, braucht mehr Speicher | Gilt nach App-Neustart')
++      hint('Vorrat fuer 1440p/4K: Mittel = ca. 13 s statt 10 s bei 4K60, braucht mehr Speicher | Bei Haengern zurueck auf Standard | Gilt nach App-Neustart')
 +    ]));
    
      elmContainer.appendChild(pageUITweaks);

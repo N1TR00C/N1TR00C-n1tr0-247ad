@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.15 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.17 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -605,7 +605,8 @@
   // (Zahl nicht eindeutig gefunden, Ladefehler, 15 s Zeitlimit), laedt der
   // Player unveraendert wie bisher.
   // ---------------------------------------------------------------------
-  var BUF_BYTES = { gross: 62914560, sehrgross: 104857600 }[menuCfg.n1troBuffer4k] || 0;
+  // 60 MB lief am TV nicht (Videospeicher voll -> Haenger, Abbruch), daher nur noch 45 MB.
+  var BUF_BYTES = menuCfg.n1troBuffer4k === 'mittel' ? 47185920 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
   stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
@@ -783,10 +784,10 @@
     }
     if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
-      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + '\n' +
+      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
-      '\nGraue Buttons: ' + (stats.gray || '...') + ' | 4K-Puffer: ' + stats.buf +
+      '\nGraue Buttons: ' + (stats.gray || '...') +
       '\nVideo (' + (stats.xhrMode ? 'XHR-Modus' : 'fetch-Modus') + '): ' + mediaInfo() +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
