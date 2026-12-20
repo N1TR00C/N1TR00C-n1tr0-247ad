@@ -31,6 +31,14 @@
   var showInfo = !!(cfg.debug || menuCfg.n1troInfoBox);
   var strat = cfg.strategy || {};
   var stats = { apiOk: 0, apiFail: 0, last: '', errors: [], relay: 'startet', relayed: 0, fonts: 0 };
+
+  // Video-Laden per XHR: YouTubes Player nimmt fetch nur, wenn es AbortController gibt.
+  // Per XHR misst er die Geschwindigkeit ueber Fortschrittsmeldungen (vom Relay alle
+  // 250 ms) statt "2 s nichts, dann alles" -> richtige Schaetzung, mehr Puffer bei 4K.
+  // Kein Zusatz-Speicher. Andere Stellen nutzen AbortController nur optional.
+  try { delete w.AbortController; } catch (e) {}
+  try { if (w.AbortController) w.AbortController = undefined; } catch (e) {}
+  stats.abortHidden = !w.AbortController;
   var hist = { ok: 0, fail: 0 };
 
   var NativeXHR = w.XMLHttpRequest;
@@ -140,7 +148,7 @@
     function hdrs(r) { var o = ''; try { r.headers.forEach(function (v, k) { o += k + ': ' + v + '\r\n'; }); } catch (e) {} return o; }
     // Video-Daten als Strom: jedes Stueck wird sofort weitergereicht
     function streamReq(m) {
-      if (noStream || !window.fetch || !window.ReadableStream || !window.Headers) { xhrStream(m); return; }
+      if (noStream || !window.fetch || !window.ReadableStream || !window.Headers) { post({ n1r: 1, id: m.id, t: 'nostream', msg: 'aus' }); return; }
       var st = { rd: null, off: false };
       streams[m.id] = st;
       function fail(e) { if (st.off) return; delete streams[m.id]; post({ n1r: 1, id: m.id, t: 'error', msg: String(e) }); }
@@ -153,7 +161,7 @@
       p.then(function (r) {
         if (st.off) { try { r.body.cancel(); } catch (e) {} return; }
         sFails = 0;
-        post({ n1r: 1, id: m.id, t: 'head', status: r.status, st: r.statusText, hd: hdrs(r), url: r.url, s: 'fetch' });
+        post({ n1r: 1, id: m.id, t: 'head', status: r.status, st: r.statusText, hd: hdrs(r), url: r.url, s: 1 });
         if (!r.body || !r.body.getReader) {
           r.arrayBuffer().then(function (ab) { if (st.off) return; delete streams[m.id]; post({ n1r: 1, id: m.id, t: 'chunk', r: ab }, [ab]); post({ n1r: 1, id: m.id, t: 'end' }); }, fail);
           return;
@@ -172,34 +180,8 @@
         if (st.off) return;
         delete streams[m.id];
         sFails++; if (sFails >= 2) noStream = true;
-        xhrStream(m);   // fetch blockiert (z. B. VIDAA) -> Strom per XHR
+        post({ n1r: 1, id: m.id, t: 'nostream', msg: String((e && e.message) || e) });
       });
-    }
-    // Strom per XHR (wenn fetch blockiert ist): Text-Modus "x-user-defined" liefert
-    // die Bytes schon waehrend des Ladens; alle ~250 ms wird der neue Teil umgewandelt.
-    function xhrStream(m) {
-      var x = new XMLHttpRequest(); reqs[m.id] = x;
-      try { x.open(m.method, m.url, true); x.overrideMimeType('text/plain; charset=x-user-defined'); }
-      catch (err) { delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'nostream', msg: 'xhr: ' + String(err) }); return; }
-      if (m.timeout) x.timeout = m.timeout;
-      for (var i = 0; i < m.h.length; i++) { try { x.setRequestHeader(m.h[i][0], m.h[i][1]); } catch (z) {} }
-      var hs = false, sent = 0, last = 0, cv = 0;
-      function flush() {
-        var s = x.responseText || '', L = s.length;
-        if (L <= sent) return;
-        var t = Date.now(), n = L - sent, u = new Uint8Array(n), off = sent;
-        for (var k = 0; k < n; k++) u[k] = s.charCodeAt(off + k) & 255;
-        sent = L; cv += Date.now() - t;
-        post({ n1r: 1, id: m.id, t: 'chunk', r: u.buffer }, [u.buffer]);
-      }
-      x.onreadystatechange = function () {
-        if (x.readyState >= 2 && !hs) { hs = true; post({ n1r: 1, id: m.id, t: 'head', status: x.status, st: x.statusText, hd: x.getAllResponseHeaders(), url: x.responseURL, s: 'xhr' }); }
-      };
-      x.onprogress = function () { var n = Date.now(); if (n - last >= 250 && reqs[m.id]) { last = n; flush(); } };
-      x.onload = function () { if (!reqs[m.id]) return; delete reqs[m.id]; flush(); post({ n1r: 1, id: m.id, t: 'end', cv: cv }); };
-      x.onerror = function () { if (!reqs[m.id]) return; delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'error' }); };
-      x.ontimeout = function () { if (!reqs[m.id]) return; delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'timeout' }); };
-      try { x.send(m.b == null ? null : m.b); } catch (err) { delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'error', msg: String(err) }); }
     }
     function xhrReq(m) {
       var x = new XMLHttpRequest(); reqs[m.id] = x;
@@ -309,8 +291,7 @@
     var span = Math.max(1, mediaLog[n - 1].td - mediaLog[0].t0);
     return n + 'x ' + kinds.join('+') + ' ' + mediaLog[n - 1].m + ' | Schnitt ' + Math.round(b / n / 1024) + ' KB' +
       ' | Wartezeit ' + Math.round(ttfb / n) + ' ms\nVideo-Speed: Uebertragung ' + Math.round(b * 8 / tx / 1000) + ' Mbit/s | pro Anfrage ' +
-      Math.round(b * 8 / tot / 1000) + ' | real ' + Math.round(b * 8 / span / 1000) + ' Mbit/s | parallel max ' + mediaMaxPar +
-      (cvN ? ' | Umwandlung ' + Math.round(cvSum / cvDur * 100) + '%' : '');
+      Math.round(b * 8 / tot / 1000) + ' | real ' + Math.round(b * 8 / span / 1000) + ' Mbit/s | parallel max ' + mediaMaxPar;
   }
   function FX() {
     this._l = {};
@@ -565,7 +546,7 @@
     return hs;
   }
   // Kann dieser Browser Antworten als Datenstrom bauen? (asynchron gepruefte Faehigkeit)
-  var STREAM_OK = false, streamFails = 0, cvSum = 0, cvDur = 0, cvN = 0;
+  var STREAM_OK = false, streamFails = 0;
   stats.stream = '-';
   if (NativeResponse && w.ReadableStream) {
     try {
@@ -616,7 +597,7 @@
           streamPending[id] = function (m) {
             if (closed) return;
             if (m.t === 'head') {
-              headDone = true; md.th = Date.now(); streamFails = 0; stats.stream = 'aktiv' + (m.s ? ' ' + m.s : '');
+              headDone = true; md.th = Date.now(); streamFails = 0; stats.stream = 'aktiv';
               try {
                 var st = m.status;
                 var resp = new NativeResponse(rs, { status: (st >= 200 && st <= 599) ? st : 200, statusText: m.st || '', headers: rawToHeaders(m.hd) });
@@ -626,11 +607,6 @@
             } else if (m.t === 'chunk') {
               if (m.r && m.r.byteLength) { bytes += m.r.byteLength; try { ctl.enqueue(new Uint8Array(m.r)); } catch (e) {} }
             } else if (m.t === 'end') {
-              if (m.cv != null) {
-                // Schutz: frisst die Umwandlung zu viel Rechenzeit -> Strom aus, bisheriger Weg
-                cvSum += m.cv; cvDur += Math.max(1, Date.now() - md.t0); cvN++;
-                if (cvN >= 3 && cvSum / cvDur > 0.35) { STREAM_OK = false; stats.stream = 'aus: zu viel Rechenlast ' + Math.round(cvSum / cvDur * 100) + '%'; }
-              }
               finish(true); try { ctl.close(); } catch (e) {}
             } else if (m.t === 'nostream') {
               // Strom hier nicht moeglich -> bisheriger Weg (ganze Antwort)
@@ -845,7 +821,7 @@
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
-      '\nVideo (Strom: ' + stats.stream + '): ' + mediaInfo() +
+      '\nVideo (' + (stats.abortHidden ? 'XHR-Modus' : 'fetch-Modus') + ', Strom: ' + stats.stream + '): ' + mediaInfo() +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
   // Infokasten nur im Test-Modus (App-Adresse mit ?debug=1), im normalen Betrieb unsichtbar
