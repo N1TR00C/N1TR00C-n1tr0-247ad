@@ -196,6 +196,30 @@
   // =====================================================================
   // XMLHttpRequest-Huelle (Relay fuer YouTube/Video, sonst normales XHR)
   // =====================================================================
+  // Video-Lade-Messung (nur Anzeige im Infokasten): googlevideo-Anfragen
+  var MEDIA_RE = /googlevideo\.com\/videoplayback/i, mediaLog = [], mediaActive = 0, mediaMaxPar = 0;
+  function mediaStart(fx) {
+    fx._media = { t0: Date.now(), th: 0, via: fx._viaFetch ? 'fetch' : 'xhr', m: fx._m || 'GET' };
+    mediaActive++; if (mediaActive > mediaMaxPar) mediaMaxPar = mediaActive;
+  }
+  function mediaEnd(fx, bytes, ok) {
+    var md = fx._media; if (!md) return;
+    fx._media = null; mediaActive = Math.max(0, mediaActive - 1);
+    if (!ok) return;
+    md.td = Date.now(); md.b = bytes || 0; if (!md.th) md.th = md.td;
+    mediaLog.push(md); if (mediaLog.length > 20) mediaLog.shift();
+  }
+  function mediaInfo() {
+    var n = mediaLog.length; if (!n) return 'noch keine';
+    var b = 0, tx = 0, tot = 0, ttfb = 0, f = 0;
+    for (var i = 0; i < n; i++) {
+      var e = mediaLog[i]; b += e.b; tx += Math.max(1, e.td - e.th); tot += Math.max(1, e.td - e.t0); ttfb += e.th - e.t0; if (e.via === 'fetch') f++;
+    }
+    var span = Math.max(1, mediaLog[n - 1].td - mediaLog[0].t0);
+    return n + 'x ' + (f ? 'fetch' : 'xhr') + (f && f < n ? '+xhr' : '') + ' ' + mediaLog[n - 1].m + ' | Schnitt ' + Math.round(b / n / 1024) + ' KB' +
+      ' | Wartezeit ' + Math.round(ttfb / n) + ' ms\nVideo-Speed: Uebertragung ' + Math.round(b * 8 / tx / 1000) + ' Mbit/s | pro Anfrage ' +
+      Math.round(b * 8 / tot / 1000) + ' | real ' + Math.round(b * 8 / span / 1000) + ' Mbit/s | parallel max ' + mediaMaxPar;
+  }
   function FX() {
     this._l = {};
     this.readyState = 0;
@@ -288,6 +312,7 @@
     }
     this._body = body;
     this._fire('loadstart');
+    if (MEDIA_RE.test(this._u)) mediaStart(this);
     var formData = typeof FormData !== 'undefined' && body instanceof FormData;
     if (RELAY_HOSTS.test(this._u) && this._async && !formData) this._sendRelay(body);
     else this._sendNative(body);
@@ -330,6 +355,7 @@
     nSend.call(x, body === undefined ? null : body);
   };
   FX.prototype._head = function (status, st, hd, url) {
+    if (this._media && !this._media.th) this._media.th = Date.now();
     if (this._finished || this.readyState >= 2) return;
     // API-Antworten erst beim Abschluss melden (ermoeglicht unsichtbare Wiederholung)
     if (this._rid && isApi(this._u) && this._retryable !== false && !arguments[4]) return;
@@ -343,6 +369,7 @@
   };
   FX.prototype._done = function (status, st, hd, url, r) {
     if (this._finished || this._aborted) return;
+    if (this._media) mediaEnd(this, r ? (r.byteLength || r.length || 0) : 0, status >= 200 && status < 300);
     if (this._rid && status === 403 && isApi(this._u) && !strat.stripKey && /[?&]key=/.test(this._u) && !this._retried) {
       strat.stripKey = true;           // YouTube will den Key nicht -> ab jetzt immer ohne
       stats.mode = 'Relay ohne Key (auto)';
@@ -380,6 +407,7 @@
   };
   FX.prototype._fail = function (kind) {
     if (this._finished || this._aborted) return;
+    if (this._media) mediaEnd(this, 0, false);
     this._finished = true;
     this.status = 0; this.statusText = '';
     if (isApi(this._u)) { stats.apiFail++; stats.last = kind + ' ' + this._u.split('?')[0].split('/').pop(); }
@@ -391,6 +419,7 @@
   };
   FX.prototype.abort = function () {
     if (this._finished || this.readyState === 0 || this._aborted) return;
+    if (this._media) mediaEnd(this, 0, false);
     this._aborted = true;
     if (this._rid && relayPending[this._rid]) { delete relayPending[this._rid]; relayPost({ n1r: 1, t: 'abort', id: this._rid }); }
     if (this._native) { try { nAbort.call(this._native); } catch (e) {} }
@@ -453,6 +482,7 @@
         }
         function go(b) {
           var x = new FX();
+          x._viaFetch = true;
           x.open(method, url, true);
           x.responseType = 'arraybuffer';
           x.withCredentials = init.credentials === 'include';
@@ -641,10 +671,13 @@
         'color:#8ef7c9;font:19px monospace;padding:10px 14px;white-space:pre;pointer-events:none;border-radius:6px';
       d.body.appendChild(box);
     }
+    if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
       'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
+      '\nGraue Buttons: ' + (stats.gray || '...') +
+      '\nVideo: ' + mediaInfo() +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
   // Infokasten nur im Test-Modus (App-Adresse mit ?debug=1), im normalen Betrieb unsichtbar
@@ -710,4 +743,38 @@
   }
   applyDots();
   w.addEventListener('keydown', function () { setTimeout(scanDots, 500); }, true);
+
+  // =====================================================================
+  // Glas-Ergaenzung fuer "New Liquid Glass UI": Das Extended-Menue macht nur
+  // .ltewod-Buttons glaesern. YouTube nutzt fuer Player-Buttons (Beschreibung,
+  // Abonnieren, Vor/Zurueck) dieselbe Button-Familie mit anderen Namen.
+  // Fokus (.BZ345e, weiss) bleibt unveraendert. Menue-Listen (.iM3bAd) nicht.
+  // =====================================================================
+  var GLASS_BTN = ['.JNVg0c', '.WqNcAe', '.sWjjxf'];
+  (function () {
+    var css = GLASS_BTN.map(function (c) { return 'html.ytaf-remove-borders ' + c + ':not(.BZ345e):not(.BPRblb)'; }).join(',\n') +
+      '{background-color:rgba(45,45,45,0.45)!important;background-image:linear-gradient(180deg,rgba(255,255,255,0.12) 0%,rgba(255,255,255,0) 100%)!important;box-shadow:0 1px 4px rgba(0,0,0,0.3)!important}\n' +
+      GLASS_BTN.concat('.ltewod').map(function (c) { return 'html.ytaf-remove-borders ' + c + '.fcGEVd:not(.BZ345e)'; }).join(',\n') +
+      '{background-color:rgba(96,96,96,0.55)!important}\n';
+    var st = d.createElement('style');
+    st.id = 'n1tro-glass';
+    st.textContent = css;
+    (d.head || d.documentElement).appendChild(st);
+  })();
+  // Diagnose (nur mit Infokasten): Buttons, die noch undurchsichtig grau (#373737) sind
+  function grayButtons() {
+    var all = d.body ? d.body.getElementsByTagName('*') : [], out = [];
+    for (var i = 0; i < all.length && i < 4000 && out.length < 5; i++) {
+      var el = all[i];
+      if (typeof el.className !== 'string' || !el.className) continue;
+      var bg = w.getComputedStyle(el).backgroundColor;
+      if (bg !== 'rgb(55, 55, 55)') continue;
+      var r = el.getBoundingClientRect();
+      if (!r.width || r.top < 0 || r.top > (w.innerHeight || 1080)) continue;
+      var c = '.' + el.className.split(/\s+/).filter(Boolean).slice(0, 3).join('.');
+      if (out.indexOf(c) === -1) out.push(c);
+    }
+    return out.length ? out.join(' ') : 'keine';
+  }
+  var grayTick = 0;
 })(window, document);
