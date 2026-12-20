@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.19 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.20 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -615,11 +615,17 @@
   // (Zahl nicht eindeutig gefunden, Ladefehler, 15 s Zeitlimit), laedt der
   // Player unveraendert wie bisher.
   // ---------------------------------------------------------------------
-  // 60 MB lief am TV nicht (Videospeicher voll -> Haenger, Abbruch), daher nur noch 45 MB.
-  var BUF_BYTES = menuCfg.n1troBuffer4k === 'mittel' ? 47185920 : 0;
+  // YouTube gibt vorne zusaetzlich so viel Vorrat, wie hinten mehr als 11 s liegt
+  // (html5_min_readbehind_secs=11). Ohne "Gesehenes freigeben" waechst so hinten UND
+  // vorne -> bei 60 MB lief der TV voll (Haenger, Abbruch). Mit Freigabe (hinten
+  // max. ~8 s) entfaellt dieser Zuschlag, dann passen 60 MB. Deshalb: 60 MB nur
+  // zusammen mit "Gesehenes freigeben".
+  var BUF_GROSS_OK = menuCfg.n1troTrimBehind !== false;
+  var BUF_BYTES = menuCfg.n1troBuffer4k === 'mittel' ? 47185920
+    : (menuCfg.n1troBuffer4k === 'gross' && BUF_GROSS_OK) ? 62914560 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
-  stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
+  stats.buf = BUF_BYTES ? 'wartet' : (menuCfg.n1troBuffer4k === 'gross' ? 'Gross nur mit Freigabe -> Standard 35 MB' : 'Standard 35 MB');
   function patchPlayerJs(js) {
     var i = js.indexOf(BUF_OLD);
     if (i < 1 || js.indexOf(BUF_OLD, i + 1) !== -1) return null;           // genau einmal
