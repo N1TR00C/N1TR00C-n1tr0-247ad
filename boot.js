@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.13 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.14 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -32,14 +32,15 @@
   var strat = cfg.strategy || {};
   var stats = { apiOk: 0, apiFail: 0, last: '', errors: [], relay: 'startet', relayed: 0, fonts: 0 };
 
-  // Video-Laden per XHR: YouTubes Player nimmt fetch nur, wenn es window.ReadableStream
-  // (und AbortController) gibt. Per XHR misst er die Geschwindigkeit ueber Fortschritts-
-  // meldungen (vom Relay alle 250 ms) statt "2 s nichts, dann alles" -> richtige
-  // Schaetzung, stabiler Puffer bei 4K. ReadableStream wird nur an 2 Stellen im Player
-  // abgefragt (beide abgesichert), AbortController bleibt fuer SponsorBlock/RYD/YouTube.
-  try { delete w.ReadableStream; } catch (e) {}
-  try { if (w.ReadableStream) w.ReadableStream = undefined; } catch (e) {}
-  stats.xhrMode = !w.ReadableStream;
+  // Video-Laden per XHR: YouTubes Player nimmt fetch nur, wenn es AbortController gibt.
+  // Per XHR misst er die Geschwindigkeit ueber Fortschrittsmeldungen (vom Relay alle
+  // 250 ms) statt "2 s nichts, dann alles" -> richtige Schaetzung, stabiler Puffer.
+  // Bewusst AbortController (wie v0.7.12, am TV bewaehrt): ohne ihn bricht der Player
+  // auch keine laufenden Video-Anfragen per Zeitlimit ab (jeder Abbruch kostet ueber
+  // das Relay Zeit). ReadableStream zu verstecken (v0.7.13) lief am TV schlechter.
+  try { delete w.AbortController; } catch (e) {}
+  try { if (w.AbortController) w.AbortController = undefined; } catch (e) {}
+  stats.xhrMode = !w.AbortController;
   var hist = { ok: 0, fail: 0 };
 
   var NativeXHR = w.XMLHttpRequest;
