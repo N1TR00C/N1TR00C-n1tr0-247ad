@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.14 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.15 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -597,7 +597,73 @@
     });
   }
   var mapAsset = function (v) { return mapUrl(v, false); };
-  hookProp(w.HTMLScriptElement, 'src', mapAsset);
+
+  // ---------------------------------------------------------------------
+  // 4K-Puffer (Menue "4K-Puffer"): YouTubes Player reserviert fuer alles ueber
+  // 1080p fest 35 MB Video-Vorrat (bei 4K60 ca. 10 s). Auf Wunsch wird genau
+  // diese eine Zahl im Player-Skript beim Laden ersetzt. Klappt etwas nicht
+  // (Zahl nicht eindeutig gefunden, Ladefehler, 15 s Zeitlimit), laedt der
+  // Player unveraendert wie bisher.
+  // ---------------------------------------------------------------------
+  var BUF_BYTES = { gross: 62914560, sehrgross: 104857600 }[menuCfg.n1troBuffer4k] || 0;
+  var BUF_OLD = '36700160';
+  var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
+  stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
+  function patchPlayerJs(js) {
+    var i = js.indexOf(BUF_OLD);
+    if (i < 1 || js.indexOf(BUF_OLD, i + 1) !== -1) return null;           // genau einmal
+    if (js.charAt(i - 1) !== '=' || /\d/.test(js.charAt(i + BUF_OLD.length))) return null;
+    if (js.slice(Math.max(0, i - 120), i).indexOf('qualityOrdinal>1080') === -1) return null;
+    return js.slice(0, i) + BUF_BYTES + js.slice(i + BUF_OLD.length);
+  }
+  w.__n1troPatchPlayerJs = patchPlayerJs;
+  function loadPatchedPlayer(el, url, set) {
+    var done = false;
+    stats.buf = 'laedt';
+    function plain(why) {
+      if (done) return;
+      done = true; stats.buf = why + ' -> Standard';
+      set.call(el, url);
+    }
+    var timer = setTimeout(function () { plain('Zeitlimit'); }, 15000);
+    var x = new FX();
+    x.open('GET', url, true);
+    x.onload = function () {
+      clearTimeout(timer);
+      if (done) return;
+      var js = x.status >= 200 && x.status < 300 ? x.responseText : '';
+      var out = js ? patchPlayerJs(js) : null;
+      js = null;
+      if (!out) { plain(x.status >= 200 && x.status < 300 ? 'Stelle nicht gefunden' : 'Ladefehler ' + x.status); return; }
+      var blobUrl;
+      try { blobUrl = URL.createObjectURL(new Blob([out], { type: 'text/javascript' })); } catch (e) { plain('Blob-Fehler'); return; }
+      out = null;
+      done = true;
+      el.addEventListener('load', function () {
+        stats.buf = Math.round(BUF_BYTES / 1048576) + ' MB aktiv';
+        setTimeout(function () { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }, 1000);
+      }, false);
+      el.addEventListener('error', function () { stats.buf = 'Startfehler'; }, false);
+      set.call(el, blobUrl);
+    };
+    x.onerror = x.ontimeout = function () { clearTimeout(timer); plain('Ladefehler'); };
+    x.send();
+  }
+  var scriptSrcSet = null;
+  (function hookScript() {
+    var S = w.HTMLScriptElement;
+    var desc = S && Object.getOwnPropertyDescriptor(S.prototype, 'src');
+    if (!desc || !desc.set) return;
+    scriptSrcSet = desc.set;
+    Object.defineProperty(S.prototype, 'src', {
+      configurable: true, enumerable: desc.enumerable, get: desc.get,
+      set: function (v) {
+        var m = typeof v === 'string' ? mapUrl(v, false) : v;
+        if (BUF_BYTES && typeof m === 'string' && PLAYER_JS.test(m)) { loadPatchedPlayer(this, m, desc.set); return; }
+        desc.set.call(this, m);
+      }
+    });
+  })();
   hookProp(w.HTMLImageElement, 'src', imgMap);
   hookProp(w.HTMLIFrameElement, 'src', mapAsset);
 
@@ -677,7 +743,10 @@
         var m = mapUrl(value, false);
         if (isYtCss(m) && linkSet) { loadCssWithFonts(this, m, linkSet); return; }
         value = m;
-      } else if (t === 'SCRIPT' || t === 'IFRAME') value = mapUrl(value, false);
+      } else if (t === 'SCRIPT' || t === 'IFRAME') {
+        value = mapUrl(value, false);
+        if (t === 'SCRIPT' && n === 'src' && BUF_BYTES && scriptSrcSet && PLAYER_JS.test(value)) { loadPatchedPlayer(this, value, scriptSrcSet); return; }
+      }
     }
     return oSetAttr.call(this, name, value);
   };
@@ -717,7 +786,7 @@
       'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
-      '\nGraue Buttons: ' + (stats.gray || '...') +
+      '\nGraue Buttons: ' + (stats.gray || '...') + ' | 4K-Puffer: ' + stats.buf +
       '\nVideo (' + (stats.xhrMode ? 'XHR-Modus' : 'fetch-Modus') + '): ' + mediaInfo() +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
