@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.45 */
+/* N1TR0 YouTube lite v0.7.46 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -1099,7 +1099,7 @@
       '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') +
       ' | ' + (stats.quotaP || 'wartet') + ': ' + stats.qEp + 'x' + (stats.qGive ? ', aufgegeben ' + stats.qGive : '') + (stats.qStuck ? ', stand ' + stats.qStuck : '') + ' | JS-Speicher ' + memInfo() +
       '\nMusik-Nachfrist: ' + (stats.apwHook ? (stats.apwN ? stats.apwN + 'x (lief an ' + (stats.apwOk || 0) + ', Meldung ' + (stats.apwFail || 0) + ', letzte ' + stats.apwAt + ')' : 'bereit') : 'wartet') +
-      ' | Lieder wie Video: ' + (stats.atvN || 0) + 'x';
+      ' | Lieder wie Video: ' + (stats.atvN || 0) + 'x | 4K-Logo: ' + stats.k4 + ', Bild ' + (stats.k4v || '-');
   }
   var started = Date.now(), box = null, boxTimer = null;
   function showBox() {
@@ -1193,6 +1193,42 @@
     st.id = 'n1tro-glass';
     st.textContent = css;
     (d.head || d.documentElement).appendChild(st);
+  })();
+  (function () {
+    var root = d.documentElement, on = false, gear = null, timer = null;
+    var st = d.createElement('style');
+    st.id = 'n1tro-4k';
+    st.textContent = 'html.n1tro-4k [data-n1gear]::after{content:"4K";position:absolute;left:50%;top:50%;margin:-33px 0 0 5px;z-index:5;pointer-events:none;' +
+      'background:#f00;color:#fff;font:bold 15px/18px Roboto,Arial,sans-serif;padding:0 4px;border-radius:3px;letter-spacing:0;text-indent:0}';
+    (d.head || root).appendChild(st);
+    stats.k4 = 'wartet';
+    function find() {
+      var g = d.querySelector('[idomkey="TRANSPORT_CONTROLS_BUTTON_TYPE_PLAYBACK_SETTINGS"]'), how = 'Name';
+      if (!g) {
+        var c = d.querySelector('[idomkey="controls"]'), b = c ? c.querySelectorAll('[aria-label]') : [];
+        for (var i = b.length - 1; i >= 0 && !g; i--) if (/einstellung|setting/i.test(b[i].getAttribute('aria-label'))) { g = b[i]; how = 'Beschriftung'; }
+      }
+      if (!g) { stats.k4 = 'Zahnrad nicht gefunden'; return; }
+      if (gear && gear !== g) gear.removeAttribute('data-n1gear');
+      if (w.getComputedStyle(g).position === 'static') g.style.position = 'relative';
+      g.setAttribute('data-n1gear', '1');
+      gear = g; stats.k4 = 'an (' + how + ')';
+    }
+    function look() {
+      if (!on || timer || (gear && root.contains(gear))) return;
+      timer = setTimeout(function () { timer = null; if (on) find(); }, 400);
+    }
+    function check(v) {
+      var is4k = !!v && (v.videoWidth >= 3840 || v.videoHeight >= 2160);
+      stats.k4v = v ? v.videoWidth + 'x' + v.videoHeight : '-';
+      if (is4k !== on) { on = is4k; root.classList[on ? 'add' : 'remove']('n1tro-4k'); }
+      look();
+    }
+    function ev(e) { if (e.target && e.target.tagName === 'VIDEO') check(e.target); }
+    d.addEventListener('resize', ev, true);
+    d.addEventListener('loadedmetadata', ev, true);
+    d.addEventListener('emptied', ev, true);
+    w.addEventListener('keydown', function () { check(n1MainVideo()); }, true);
   })();
   function grayButtons() {
     var all = d.body ? d.body.getElementsByTagName('*') : [], out = [];
