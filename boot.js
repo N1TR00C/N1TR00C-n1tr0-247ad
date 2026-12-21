@@ -372,7 +372,7 @@
     this._m = String(method || 'GET').toUpperCase();
     this._u = mapUrl(typeof url === 'string' ? url : String(url), true);
     this._async = async !== false;
-    this._h = []; this._rh = ''; this._auth = false; this._histAdded = false; this._finished = false; this._aborted = false;
+    this._h = []; this._rh = ''; this._auth = false; this._histAdded = false; this._histPublic = false; this._finished = false; this._aborted = false;
     this.status = 0; this.statusText = ''; this.response = ''; this.responseText = ''; this.responseURL = '';
     this.readyState = 1;
     this._fire('readystatechange');
@@ -405,7 +405,7 @@
     if (this.readyState !== 1) throw new Error('InvalidStateError');
     body = patchBody(this._u, body);
     var hk = histKind(this._u);
-    if (hk && !this._auth && currentBearer()) {
+    if (hk && !this._histPublic && !this._auth && currentBearer()) {
       this._h.push(['Authorization', currentBearer()]);
       this._histAdded = true;
     }
@@ -540,6 +540,7 @@
   function sendHistory(method, url, body, withAuth) {
     var x = new FX();
     x.open(method, url, true);
+    x._histPublic = withAuth === false;
     x.withCredentials = true;
     var b = withAuth ? currentBearer() : null;
     if (b) { x._h.push(['Authorization', b]); x._histAdded = true; x._auth = true; }
