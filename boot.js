@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.49 */
+/* N1TR0 YouTube lite v0.7.50 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -1117,6 +1117,8 @@
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') + ' | Neu geladen ' + vd.loads +
       '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') +
       ' | ' + (stats.quotaP || 'wartet') + ': ' + stats.qEp + 'x' + (stats.qGive ? ', aufgegeben ' + stats.qGive : '') + (stats.qStuck ? ', stand ' + stats.qStuck : '') + ' | JS-Speicher ' + memInfo() +
+      '\nTasten: Loslassen nachgeholt ' + stats.kLost + ' | gesperrt ' + stats.kLock + ' | spaeteste ' + Math.round(stats.kLate) + ' ms' + (stats.kLateAt ? ' (' + stats.kLateAt + ')' : '') +
+      ' | laengster Haenger ' + (stats.lag || 0) + ' ms' + (stats.lagAt ? ' (' + stats.lagAt + ')' : '') +
       '\nMusik-Nachfrist: ' + (stats.apwHook ? (stats.apwN ? stats.apwN + 'x (lief an ' + (stats.apwOk || 0) + ', Meldung ' + (stats.apwFail || 0) + ', letzte ' + stats.apwAt + ')' : 'bereit') : 'wartet') +
       ' | Lieder wie Video: ' + (stats.atvN || 0) + 'x | 4K-Logo: ' + stats.k4 + ', Bild ' + (stats.k4v || '-');
   }
@@ -1213,6 +1215,37 @@
     st.id = 'n1tro-glass';
     st.textContent = css;
     (d.head || d.documentElement).appendChild(st);
+  })();
+  (function () {
+    var down = {}, seenUp = false, reached = false;
+    stats.kLost = 0; stats.kLock = 0; stats.kLate = 0; stats.kLateAt = '';
+    function arrow(e) { var c = e.keyCode; return c >= 37 && c <= 40 && !e.__n1k ? c : 0; }
+    function release(c, target) {
+      var ev;
+      try { ev = new KeyboardEvent('keyup', { bubbles: true, cancelable: true }); }
+      catch (x) { ev = d.createEvent('Event'); ev.initEvent('keyup', true, true); }
+      var name = { 37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown' }[c];
+      try { Object.defineProperties(ev, { keyCode: { value: c }, which: { value: c }, key: { value: name }, code: { value: name } }); } catch (x) {}
+      ev.__n1k = ev.__vidaaNormalized = ev.__ytafSynthetic = true;
+      (target && target.dispatchEvent ? target : d.body || d).dispatchEvent(ev);
+    }
+    w.addEventListener('keydown', function (e) {
+      var c = arrow(e), now = Date.now();
+      if (!c) return;
+      if (seenUp && down[c] && !e.repeat && now - down[c] > 1000) { stats.kLost++; release(c, e.target); }
+      var fresh = !e.repeat && now - (down[c] || 0) > 1000;
+      down[c] = now;
+      if (!showInfo) return;
+      var late = w.performance && e.timeStamp > 0 && e.timeStamp < 1e12 ? performance.now() - e.timeStamp : 0;
+      if (late > stats.kLate) { stats.kLate = late; stats.kLateAt = hms(now); }
+      reached = false;
+      if (fresh) setTimeout(function () { if (!reached) stats.kLock++; }, 0);
+    }, true);
+    w.addEventListener('keyup', function (e) { var c = arrow(e); if (c) { seenUp = true; down[c] = 0; } }, true);
+    if (!showInfo) return;
+    d.documentElement.addEventListener('keydown', function (e) { if (arrow(e)) reached = true; }, true);
+    var last = Date.now(); stats.lag = 0; stats.lagAt = '';
+    setInterval(function () { var n = Date.now(), l = n - last - 200; last = n; if (l > stats.lag && !d.hidden) { stats.lag = l; stats.lagAt = hms(n); } }, 200);
   })();
   (function () {
     var root = d.documentElement, on = false, sel = '', timer = null, tries = 0;
