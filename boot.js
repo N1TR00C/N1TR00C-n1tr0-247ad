@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.36 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.37 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -726,14 +726,22 @@
     stats.qGive++;
     return false;                                                       // > 20 s: YouTube-Original
   };
+  var PERF_OLD = '.L("html5_disable_performance_downgrade")';
+  function patchPerf(js) {
+    var i = js.indexOf(PERF_OLD);
+    if (i < 0 || js.indexOf(PERF_OLD, i + 1) !== -1) return null;           // genau einmal
+    return js.slice(0, i) + PERF_OLD + '||!0' + js.slice(i + PERF_OLD.length);
+  }
   function patchPlayerJs(js) {
     var out = js, r;
-    lastPatch = { buf: false, loud: false, quota: false };
+    lastPatch = { buf: false, loud: false, quota: false, perf: false };
+    if ((r = patchPerf(out))) { out = r; lastPatch.perf = true; }
+    stats.perfP = lastPatch.perf ? 'aus' : 'Stelle nicht gefunden';
     if (BUF_BYTES && (r = patchBuf(out))) { out = r; lastPatch.buf = true; }
     if (LOUD_OFF && (r = patchLoud(out))) { out = r; lastPatch.loud = true; }
     if ((r = patchQuota(out))) { out = r; lastPatch.quota = true; }
     stats.quotaP = lastPatch.quota ? 'abwarten' : 'Stelle nicht gefunden';
-    return (lastPatch.buf || lastPatch.loud || lastPatch.quota) ? out : null;
+    return (lastPatch.buf || lastPatch.loud || lastPatch.quota || lastPatch.perf) ? out : null;
   }
   w.__n1troPatchPlayerJs = patchPlayerJs;
   function loadPatchedPlayer(el, url, set) {
@@ -830,6 +838,33 @@
   // Wir beantworten Groesse und Bildrate wie ein 4K60-Fernseher (alles bis 4096x2160,
   // bis 60 Bilder/s ja, groesser nein). Codec-Fragen beantwortet weiter der TV selbst.
   // ---------------------------------------------------------------------
+  // ---------------------------------------------------------------------
+  // Leistungs-Sperre: Stockt ein Video 4x innerhalb einer Minute, merkt sich YouTube
+  // "dieses Geraet schafft die Qualitaet nicht" 30 Tage lang und begrenzt "Automatisch"
+  // (z. B. auf 1080p). Auf diesem TV kommt das Stocken vom kleinen Videospeicher, nicht
+  // von zu wenig Leistung. Darum: gemerkte Sperre beim Start loeschen und (Player-Patch)
+  // keine neue mehr anlegen. Manuelle Qualitaetswahl war davon nie betroffen.
+  // ---------------------------------------------------------------------
+  stats.perfCap = 'keine';
+  (function () {
+    var found = [];
+    ['yt-player-performance-cap', 'yt-player-performance-cap-active-set'].forEach(function (k) {
+      [w.localStorage, w.sessionStorage].forEach(function (st) {
+        try {
+          var raw = st && st.getItem(k);
+          if (!raw) return;
+          if (k === 'yt-player-performance-cap') {
+            try {
+              var o = JSON.parse(raw), dat = o && typeof o.data === 'string' ? JSON.parse(o.data) : (o && o.data) || o;
+              for (var key in dat) if (dat.hasOwnProperty(key)) found.push(key + '>' + dat[key]);
+            } catch (e) { found.push('?'); }
+          }
+          st.removeItem(k);
+        } catch (e) {}
+      });
+    });
+    if (found.length) stats.perfCap = found.join(',') + ' geloescht';
+  })();
   stats.autoCap = 'aus';
   (function () {
     var MS = w.MediaSource;
@@ -1047,7 +1082,7 @@
     }
     if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
-      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Auto: ' + stats.autoCap + ' | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
+      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Auto: ' + stats.autoCap + ', Leistungssperre ' + (stats.perfP || 'wartet') + ' (' + stats.perfCap + ') | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
