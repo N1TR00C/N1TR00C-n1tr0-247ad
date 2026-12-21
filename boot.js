@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.34 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.36 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -822,6 +822,36 @@
       };
     })();
   }
+  // ---------------------------------------------------------------------
+  // "Automatisch" bis 4K: Der Player fragt isTypeSupported('...; height=99999').
+  // Cobalt (Original-App) sagt nein -> der Player vertraut dem Geraet und laesst Auto
+  // bis zur besten Qualitaet. Opera ignoriert die Angabe und sagt ja -> der Player
+  // begrenzt Auto auf die Fenstergroesse (1920x1080 -> hoechstens 1080p).
+  // Wir beantworten Groesse und Bildrate wie ein 4K60-Fernseher (alles bis 4096x2160,
+  // bis 60 Bilder/s ja, groesser nein). Codec-Fragen beantwortet weiter der TV selbst.
+  // ---------------------------------------------------------------------
+  stats.autoCap = 'aus';
+  (function () {
+    var MS = w.MediaSource;
+    if (!MS || typeof MS.isTypeSupported !== 'function') return;
+    var oIts = MS.isTypeSupported;
+    function num(t, k) {
+      var m = new RegExp('(?:^|;)\\s*' + k + '\\s*=\\s*"?([0-9.]+)', 'i').exec(t);
+      return m ? parseFloat(m[1]) : NaN;
+    }
+    MS.isTypeSupported = function (type) {
+      var ok = oIts.apply(this, arguments);
+      if (!ok || typeof type !== 'string' || type.indexOf(';') < 0) return ok;
+      try {
+        var wd = num(type, 'width'), ht = num(type, 'height'), fr = num(type, 'framerate');
+        if (wd > 4096 || ht > 4096) return false;
+        if (wd > 0 && ht > 0 && wd * ht > 3840 * 2160 * 1.07) return false;
+        if (fr > 60.5) return false;
+      } catch (e) {}
+      return ok;
+    };
+    stats.autoCap = 'bis 4K';
+  })();
   hookProp(w.HTMLIFrameElement, 'src', mapAsset);
 
   var fontCache = {};
@@ -1017,7 +1047,7 @@
     }
     if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
-      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
+      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Auto: ' + stats.autoCap + ' | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
