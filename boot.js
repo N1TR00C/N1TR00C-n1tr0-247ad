@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.26 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.27 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -116,25 +116,34 @@
   // in Originallautstaerke (Statistik zeigt dann "Normalized 100%").
   // ---------------------------------------------------------------------
   var LOUD_OFF = menuCfg.n1troLoudness === false;
-  var PLAYER_API = /\/youtubei\/v1\/player(\?|$)/;
+  var PLAYER_API = /\/youtubei\/v\d+\/(player|get_watch|reel\/reel_item_watch)(\?|$)/;
+  var nParse = JSON.parse;                        // vor dem Menue-Hook gesichert
   var LOUD_KEYS = ['loudnessDb', 'perceptualLoudnessDb', 'trackAbsoluteLoudnessLkfs', 'loudnessTargetLkfs', 'loudnessNormalizationConfig'];
   stats.loud = 0;
+  function stripPlayer(o) {
+    var n = 0, i, j;
+    if (!o || typeof o !== 'object') return 0;
+    var ac = o.playerConfig && o.playerConfig.audioConfig;
+    if (ac) for (i = 0; i < LOUD_KEYS.length; i++) if (LOUD_KEYS[i] in ac) { delete ac[LOUD_KEYS[i]]; n++; }
+    var sd = o.streamingData, lists = sd ? [sd.adaptiveFormats, sd.formats] : [];
+    for (i = 0; i < lists.length; i++) {
+      var l = lists[i];
+      if (!l || !l.length) continue;
+      for (j = 0; j < l.length; j++) {
+        if (!l[j]) continue;
+        if ('loudnessDb' in l[j]) { delete l[j].loudnessDb; n++; }
+        if ('trackAbsoluteLoudnessLkfs' in l[j]) { delete l[j].trackAbsoluteLoudnessLkfs; n++; }
+      }
+    }
+    if (o.playerResponse) n += stripPlayer(o.playerResponse);
+    return n;
+  }
   function stripLoudness(text) {
     if (!text || text.indexOf('oudness') === -1) return text;
     try {
-      var o = JSON.parse(text), n = 0, i, j;
-      var ac = o && o.playerConfig && o.playerConfig.audioConfig;
-      if (ac) for (i = 0; i < LOUD_KEYS.length; i++) if (LOUD_KEYS[i] in ac) { delete ac[LOUD_KEYS[i]]; n++; }
-      var sd = o && o.streamingData, lists = sd ? [sd.adaptiveFormats, sd.formats] : [];
-      for (i = 0; i < lists.length; i++) {
-        var l = lists[i];
-        if (!l || !l.length) continue;
-        for (j = 0; j < l.length; j++) {
-          if (!l[j]) continue;
-          if ('loudnessDb' in l[j]) { delete l[j].loudnessDb; n++; }
-          if ('trackAbsoluteLoudnessLkfs' in l[j]) { delete l[j].trackAbsoluteLoudnessLkfs; n++; }
-        }
-      }
+      var o = nParse.call(JSON, text), n = 0, i;
+      if (o && o.length && typeof o !== 'string') { for (i = 0; i < o.length; i++) n += stripPlayer(o[i]); }
+      else n = stripPlayer(o);
       if (!n) return text;
       stats.loud++;
       return JSON.stringify(o);
@@ -672,21 +681,46 @@
     : (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
+  var PATCH_PLAYER = !!(BUF_BYTES || LOUD_OFF);
   stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
-  function patchPlayerJs(js) {
+  stats.loudP = LOUD_OFF ? 'wartet' : '';
+  var lastPatch = { buf: false, loud: false }, loudPatched = false;
+  function patchBuf(js) {
     var i = js.indexOf(BUF_OLD);
     if (i < 1 || js.indexOf(BUF_OLD, i + 1) !== -1) return null;           // genau einmal
     if (js.charAt(i - 1) !== '=' || /\d/.test(js.charAt(i + BUF_OLD.length))) return null;
     if (js.slice(Math.max(0, i - 120), i).indexOf('qualityOrdinal>1080') === -1) return null;
     return js.slice(0, i) + BUF_BYTES + js.slice(i + BUF_OLD.length);
   }
+  // Lautheits-Angleichung: Verstaerkung = min(1, 10^(dB/20)) -> immer 1 (100 %)
+  var LOUD_ANCHOR = '"agc",{stnorm:';
+  var LOUD_GAIN = 'Math.min(1,Math.pow(10,';
+  function patchLoud(js) {
+    var a = js.indexOf(LOUD_ANCHOR);
+    if (a < 0 || js.indexOf(LOUD_ANCHOR, a + 1) !== -1) return null;
+    var f = js.lastIndexOf('function ', a);
+    if (f < 0 || a - f > 3000) return null;
+    var seg = js.slice(f, a), parts = seg.split(LOUD_GAIN);
+    if (parts.length < 2 || parts.length > 3) return null;
+    return js.slice(0, f) + parts.join('Math.min(1,1||Math.pow(10,') + js.slice(a);
+  }
+  function patchPlayerJs(js) {
+    var out = js, r;
+    lastPatch = { buf: false, loud: false };
+    if (BUF_BYTES && (r = patchBuf(out))) { out = r; lastPatch.buf = true; }
+    if (LOUD_OFF && (r = patchLoud(out))) { out = r; lastPatch.loud = true; }
+    return (lastPatch.buf || lastPatch.loud) ? out : null;
+  }
   w.__n1troPatchPlayerJs = patchPlayerJs;
   function loadPatchedPlayer(el, url, set) {
     var done = false;
-    stats.buf = 'laedt';
+    if (BUF_BYTES) stats.buf = 'laedt';
+    if (LOUD_OFF) stats.loudP = 'laedt';
     function plain(why) {
       if (done) return;
-      done = true; stats.buf = why + ' -> Standard';
+      done = true;
+      if (BUF_BYTES) stats.buf = why + ' -> Standard';
+      if (LOUD_OFF) stats.loudP = why + ' -> Sperre';
       set.call(el, url);
     }
     var timer = setTimeout(function () { plain('Zeitlimit'); }, 15000);
@@ -696,7 +730,7 @@
       clearTimeout(timer);
       if (done) return;
       var js = x.status >= 200 && x.status < 300 ? x.responseText : '';
-      var out = js ? patchPlayerJs(js) : null;
+      var out = js ? patchPlayerJs(js) : null, lp = lastPatch;
       js = null;
       if (!out) { plain(x.status >= 200 && x.status < 300 ? 'Stelle nicht gefunden' : 'Ladefehler ' + x.status); return; }
       var blobUrl;
@@ -704,10 +738,11 @@
       out = null;
       done = true;
       el.addEventListener('load', function () {
-        stats.buf = Math.round(BUF_BYTES / 1048576) + ' MB aktiv';
+        if (BUF_BYTES) stats.buf = lp.buf ? Math.round(BUF_BYTES / 1048576) + ' MB aktiv' : 'Stelle nicht gefunden -> Standard';
+        if (LOUD_OFF) { loudPatched = lp.loud; stats.loudP = lp.loud ? 'Player 100 %' : 'Stelle nicht gefunden -> Sperre'; }
         setTimeout(function () { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }, 1000);
       }, false);
-      el.addEventListener('error', function () { stats.buf = 'Startfehler'; }, false);
+      el.addEventListener('error', function () { if (BUF_BYTES) stats.buf = 'Startfehler'; if (LOUD_OFF) stats.loudP = 'Startfehler'; }, false);
       set.call(el, blobUrl);
     };
     x.onerror = x.ontimeout = function () { clearTimeout(timer); plain('Ladefehler'); };
@@ -723,12 +758,28 @@
       configurable: true, enumerable: desc.enumerable, get: desc.get,
       set: function (v) {
         var m = typeof v === 'string' ? mapUrl(v, false) : v;
-        if (BUF_BYTES && typeof m === 'string' && PLAYER_JS.test(m)) { loadPatchedPlayer(this, m, desc.set); return; }
+        if (PATCH_PLAYER && typeof m === 'string' && PLAYER_JS.test(m)) { loadPatchedPlayer(this, m, desc.set); return; }
         desc.set.call(this, m);
       }
     });
   })();
   hookProp(w.HTMLImageElement, 'src', imgMap);
+
+  // Rueckfall, falls der Player nicht angepasst werden konnte: Absenkung (Lautstaerke
+  // unter 100 %) am Video selbst sperren. Stumm (0) bleibt erlaubt.
+  if (LOUD_OFF && w.HTMLMediaElement) {
+    (function () {
+      var P = w.HTMLMediaElement.prototype, vd = Object.getOwnPropertyDescriptor(P, 'volume');
+      if (!vd || !vd.set) return;
+      Object.defineProperty(P, 'volume', {
+        configurable: true, enumerable: vd.enumerable, get: vd.get,
+        set: function (v) {
+          if (!loudPatched && typeof v === 'number' && v > 0 && v < 1) { v = 1; stats.loudLock = (stats.loudLock || 0) + 1; }
+          vd.set.call(this, v);
+        }
+      });
+    })();
+  }
 
   // ---------------------------------------------------------------------
   // "Speicher voll" (nur mit Infokasten): TV lehnt neue Videodaten ab.
@@ -827,7 +878,7 @@
         value = m;
       } else if (t === 'SCRIPT' || t === 'IFRAME') {
         value = mapUrl(value, false);
-        if (t === 'SCRIPT' && n === 'src' && BUF_BYTES && scriptSrcSet && PLAYER_JS.test(value)) { loadPatchedPlayer(this, value, scriptSrcSet); return; }
+        if (t === 'SCRIPT' && n === 'src' && PATCH_PLAYER && scriptSrcSet && PLAYER_JS.test(value)) { loadPatchedPlayer(this, value, scriptSrcSet); return; }
       }
     }
     return oSetAttr.call(this, name, value);
@@ -941,7 +992,7 @@
     }
     if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
-      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loud + ' Videos)' : 'YouTube') + '\n' +
+      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
