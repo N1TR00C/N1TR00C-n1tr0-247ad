@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.23 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.25 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -359,7 +359,7 @@
     }
     this._body = body;
     this._fire('loadstart');
-    if (MEDIA_RE.test(this._u)) mediaStart(this);
+    if (showInfo && MEDIA_RE.test(this._u)) mediaStart(this);   // Messung nur fuer den Infokasten
     var formData = typeof FormData !== 'undefined' && body instanceof FormData;
     if (RELAY_HOSTS.test(this._u) && this._async && !formData) this._sendRelay(body);
     else this._sendNative(body);
@@ -616,12 +616,13 @@
   // Player unveraendert wie bisher.
   // ---------------------------------------------------------------------
   // YouTube gibt vorne zusaetzlich so viel Vorrat, wie hinten mehr als 11 s liegt
-  // (html5_min_readbehind_secs=11) -> ohne "Gesehenes freigeben" wachsen hinten UND vorne.
+  // (html5_min_readbehind_secs=11); alte Daten raeumt der Browser selbst weg.
   // 60 MB vorne waren am TV zu viel ("Speicher voll" -> YouTube setzt neu an und
   // verkleinert danach selbst seinen Puffer um je 20 %). Maximum daher 45 MB.
-  // Alte Einstellung "gross" zaehlt als Mittel.
+  // Stufen: Standard 35 MB (Original), 40 MB, 45 MB. Alte Einstellung "gross" zaehlt als 45.
   var BUF_SEL = menuCfg.n1troBuffer4k;
-  var BUF_BYTES = (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
+  var BUF_BYTES = BUF_SEL === 'mb40' ? 41943040
+    : (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
   stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
@@ -683,200 +684,22 @@
   hookProp(w.HTMLImageElement, 'src', imgMap);
 
   // ---------------------------------------------------------------------
-  // Gesehenes freigeben (Menue "Gesehenes freigeben", Standard: an)
-  // Der TV-Browser behaelt schon gespieltes Video, bis SEIN Limit erreicht ist.
-  // Der TV verkraftet aber weniger: bei hoher Datenrate (4K) laeuft er voll ->
-  // YouTube setzt neu an (0 Frames) oder bricht ab. Deshalb entfernen wir Video,
-  // das mehr als 3 s zurueckliegt, selbst (immer genau vor einem Keyframe).
-  // Kollisionsfrei: entfernt wird nur INNERHALB eines appendBuffer-Aufrufs des
-  // Players; seine Daten werden direkt danach angehaengt. Die Ereignisse des
-  // Entfernens sieht der Player nicht - fuer ihn sieht es aus wie ein normales
-  // Anhaengen. Ton wird nicht angefasst (klein).
+  // "Speicher voll" (nur mit Infokasten): TV lehnt neue Videodaten ab.
+  // Ohne Infokasten wird hier nichts veraendert.
   // ---------------------------------------------------------------------
-  // Seit v0.7.23 nur noch auf ausdruecklichen Wunsch (Test): am TV hing der Player
-  // mehrfach kurz nach einer Freigabe ohne neue Anfrage.
-  var TRIM_ON = menuCfg.n1troTrimBehind === true;
-  var TRIM_KEEP = 3, TRIM_MIN = 2, TRIM_GAP = 3000;   // schneidet am letzten Keyframe, der >= 3 s zurueckliegt
-  stats.trim = 0; stats.trimLast = ''; stats.quota = 0; stats.quotaAt = ''; stats.kf = 0;
-  function clock(t) {
-    var x = new Date(t);
-    function p(n) { return (n < 10 ? '0' : '') + n; }
-    return p(x.getHours()) + ':' + p(x.getMinutes()) + ':' + p(x.getSeconds());
+  stats.quota = 0; stats.quotaAt = '';
+  if (showInfo && w.SourceBuffer && w.SourceBuffer.prototype && typeof w.SourceBuffer.prototype.appendBuffer === 'function') {
+    (function () {
+      var oAppend = w.SourceBuffer.prototype.appendBuffer;
+      w.SourceBuffer.prototype.appendBuffer = function () {
+        try { return oAppend.apply(this, arguments); }
+        catch (e) {
+          if (e && (e.name === 'QuotaExceededError' || e.code === 22)) { stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = hms(stats.quotaT); }
+          throw e;
+        }
+      };
+    })();
   }
-  (function hookMse() {
-    var MS = w.MediaSource, SB = w.SourceBuffer, ET = w.EventTarget && w.EventTarget.prototype;
-    if (!MS || !SB || !MS.prototype.addSourceBuffer || !SB.prototype.appendBuffer || !SB.prototype.remove) return;
-    var nAEL = (ET && ET.addEventListener) || SB.prototype.addEventListener;
-    var nREL = (ET && ET.removeEventListener) || SB.prototype.removeEventListener;
-    var oAdd = MS.prototype.addSourceBuffer, oAppend = SB.prototype.appendBuffer;
-    var oRemove = SB.prototype.remove, oAbort = SB.prototype.abort;
-    function isQuota(e) { return e && (e.name === 'QuotaExceededError' || e.code === 22); }
-    function noteQuota() { stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = clock(stats.quotaT); }
-    // MediaSource -> <video> zuordnen (fuer die aktuelle Abspielzeit)
-    if (w.URL && URL.createObjectURL) {
-      var oCreate = URL.createObjectURL;
-      URL.createObjectURL = function (obj) {
-        var u = oCreate.apply(URL, arguments);
-        try { if (obj instanceof MS) obj.__n1url = u; } catch (e) {}
-        return u;
-      };
-    }
-    function videoFor(ms) {
-      var vids = d.getElementsByTagName('video'), one = null, n = 0;
-      for (var i = 0; i < vids.length; i++) {
-        var v = vids[i];
-        if ((ms && ms.__n1url && v.currentSrc === ms.__n1url) || v.srcObject === ms) return v;
-        if (v.readyState > 0) { one = v; n++; }
-      }
-      return n === 1 ? one : null;
-    }
-    // Entfernen geht im Browser immer bis zum NAECHSTEN Keyframe weiter. YouTube-4K hat
-    // teils nur alle ~10 s einen Keyframe -> "bis 3 s zurueck" loeschte sonst Teile, die
-    // gerade laufen (Puffer zeigt 0). Darum merken wir uns die Keyframes (Anfang jedes
-    // WebM-Clusters) und schneiden nur genau davor.
-    function u8(x) {
-      try {
-        if (x instanceof ArrayBuffer) return new Uint8Array(x);
-        if (x && x.buffer instanceof ArrayBuffer) return new Uint8Array(x.buffer, x.byteOffset, x.byteLength);
-      } catch (e) {}
-      return null;
-    }
-    function vint(b, p) {                       // EBML-Laenge: [Wert, Bytes]
-      if (p >= b.length) return null;
-      var first = b[p], len = 1, mask = 0x80;
-      while (len <= 8 && !(first & mask)) { len++; mask >>= 1; }
-      if (len > 8 || p + len > b.length) return null;
-      var v = first & (mask - 1);
-      for (var i = 1; i < len; i++) v = v * 256 + b[p + i];
-      return [v, len];
-    }
-    function uint(b, p, n) { var v = 0; for (var i = 0; i < n; i++) v = v * 256 + b[p + i]; return v; }
-    function noteSegment(sb, data) {
-      var b = u8(data);
-      if (!b || b.length < 16) return;
-      if (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) {   // Init-Segment (neues Format)
-        sb.__n1kf = [];
-        var lim = Math.min(b.length - 8, 8192);
-        for (var i = 0; i < lim; i++) {
-          if (b[i] === 0x2A && b[i + 1] === 0xD7 && b[i + 2] === 0xB1) {         // TimecodeScale
-            var s1 = vint(b, i + 3);
-            if (s1 && s1[0] >= 1 && s1[0] <= 8) sb.__n1tcs = uint(b, i + 3 + s1[1], s1[0]) / 1e9;
-            break;
-          }
-        }
-        return;
-      }
-      if (!(b[0] === 0x1F && b[1] === 0x43 && b[2] === 0xB6 && b[3] === 0x75)) return;   // nur Cluster-Anfang
-      var cs = vint(b, 4); if (!cs) return;
-      var p = 4 + cs[1];
-      if (b[p] !== 0xE7) return;                                            // Timecode zuerst
-      var ts = vint(b, p + 1); if (!ts || ts[0] < 1 || ts[0] > 8) return;
-      var tc = uint(b, p + 1 + ts[1], ts[0]);
-      p = p + 1 + ts[1] + ts[0];
-      for (var k = 0; k < 3 && p < b.length - 8; k++) {                     // erster Block: Keyframe?
-        var id = b[p];
-        if (id === 0xA7 || id === 0xAB) { var es = vint(b, p + 1); if (!es) return; p += 1 + es[1] + es[0]; continue; }
-        if (id !== 0xA3) return;                                            // nur SimpleBlock auswerten
-        var bs = vint(b, p + 1); if (!bs) return;
-        var q = p + 1 + bs[1], tn = vint(b, q); if (!tn) return;
-        q += tn[1];
-        if (q + 2 >= b.length) return;
-        var rel = (b[q] << 8) | b[q + 1]; if (rel & 0x8000) rel -= 0x10000;
-        if (!(b[q + 2] & 0x80)) return;                                     // kein Keyframe
-        var scale = sb.__n1tcs || 0.001;
-        var t = (tc + rel) * scale + (sb.timestampOffset || 0);
-        var kf = sb.__n1kf || (sb.__n1kf = []);
-        if (kf.indexOf(t) === -1) { kf.push(t); stats.kf++; if (kf.length > 80) kf.shift(); }
-        return;
-      }
-    }
-    function trimRange(sb) {
-      var now = Date.now();
-      if (now - (sb.__n1last || 0) < TRIM_GAP) return null;
-      var kf = sb.__n1kf;
-      if (!kf || !kf.length) return null;
-      var v = videoFor(sb.__n1ms);
-      if (!v || v.seeking || v.readyState < 2) return null;
-      var b;
-      try { b = sb.buffered; } catch (e) { return null; }
-      if (!b || !b.length) return null;
-      var start = b.start(0), limit = v.currentTime - TRIM_KEEP, cut = -1;
-      for (var i = kf.length - 1; i >= 0; i--) {
-        if (kf[i] < start - 1) { kf.splice(i, 1); continue; }               // alte Eintraege weg
-        if (kf[i] <= limit && kf[i] > cut) cut = kf[i];
-      }
-      if (cut < 0) return null;
-      var end = cut - 0.01;                                                 // knapp VOR dem Keyframe
-      if (!(end - start >= TRIM_MIN)) return null;
-      sb.__n1last = now;
-      return [start, end];
-    }
-    function copyData(x) {
-      try {
-        if (x instanceof ArrayBuffer) return x.slice(0);
-        if (x && x.buffer instanceof ArrayBuffer) return new Uint8Array(x.buffer, x.byteOffset, x.byteLength).slice();
-      } catch (e) {}
-      return null;
-    }
-    // Ende des Entfernens: Player-Daten anhaengen, Ereignis vor dem Player verbergen
-    function onTrimEnd(e) {
-      if (!this.__n1busy) return;
-      this.__n1busy = false;
-      var data = this.__n1pend, aborted = this.__n1abort;
-      this.__n1pend = null; this.__n1abort = false;
-      if (aborted) return;                 // Player hat abgebrochen: er soll dieses Ende sehen
-      if (e) e.__n1skip = true;
-      if (!data) return;
-      try { oAppend.call(this, data); }
-      catch (err) {
-        if (isQuota(err)) noteQuota();
-        var sb = this;                     // wie ein fehlgeschlagenes Anhaengen melden
-        setTimeout(function () { try { sb.dispatchEvent(new Event('error')); sb.dispatchEvent(new Event('updateend')); } catch (x) {} }, 0);
-      }
-    }
-    var EVT = { updatestart: 1, update: 1, updateend: 1 };
-    if (TRIM_ON) {
-      SB.prototype.addEventListener = function (type, fn, opt) {
-        if (EVT[type] === 1 && typeof fn === 'function') {
-          if (!fn.__n1w) fn.__n1w = function (e) { if ((e && e.__n1skip) || this.__n1busy) return; return fn.apply(this, arguments); };
-          return nAEL.call(this, type, fn.__n1w, opt);
-        }
-        return nAEL.call(this, type, fn, opt);
-      };
-      SB.prototype.removeEventListener = function (type, fn, opt) {
-        return nREL.call(this, type, (EVT[type] === 1 && fn && fn.__n1w) ? fn.__n1w : fn, opt);
-      };
-      if (oAbort) SB.prototype.abort = function () {
-        if (this.__n1busy) { this.__n1pend = null; this.__n1abort = true; return; }
-        return oAbort.apply(this, arguments);
-      };
-    }
-    MS.prototype.addSourceBuffer = function (mime) {
-      var sb = oAdd.apply(this, arguments);
-      try {
-        sb.__n1ms = this;
-        sb.__n1vid = /^video\//i.test(String(mime || ''));
-        if (TRIM_ON) nAEL.call(sb, 'updateend', onTrimEnd, false);   // vor dem Player registriert
-      } catch (e) {}
-      return sb;
-    };
-    SB.prototype.appendBuffer = function (data) {
-      if (TRIM_ON && this.__n1vid) { try { noteSegment(this, data); } catch (e) {} }
-      if (TRIM_ON && this.__n1vid && !this.updating && !this.__n1busy) {
-        var cut = trimRange(this), copy = cut && copyData(data);
-        if (copy) {
-          this.__n1busy = true; this.__n1pend = copy;
-          try {
-            oRemove.call(this, cut[0], cut[1]);
-            stats.trim++; stats.trimAt = Date.now(); stats.trimLast = (cut[1] - cut[0]).toFixed(0) + ' s um ' + clock(stats.trimAt);
-            return;
-          } catch (e) { this.__n1busy = false; this.__n1pend = null; }
-        }
-      }
-      try { return oAppend.apply(this, arguments); }
-      catch (e) { if (isQuota(e)) noteQuota(); throw e; }
-    };
-  })();
   hookProp(w.HTMLIFrameElement, 'src', mapAsset);
 
   var fontCache = {};
@@ -1042,7 +865,6 @@
       if (!fzOn && now - fzSince >= 1500) {
         fzOn = true; vd.freeze++;
         vd.fsnap = hms(now) + ', Vorrat ' + aheadOf(v).toFixed(1) + ' s, ' + openInfo() +
-          (stats.trimAt ? ', letzte Freigabe vor ' + ((now - stats.trimAt) / 1000).toFixed(1) + ' s' : '') +
           (stats.quotaT ? ', Speicher voll vor ' + ((now - stats.quotaT) / 1000).toFixed(0) + ' s' : '');
       }
     }, 500);
@@ -1052,8 +874,7 @@
       '\nStandbild: ' + vd.freeze + (vd.fsnap ? ' | letztes: ' + vd.fsnap : '') +
       '\nVideo-Anfragen: Abbrueche ' + mStat.abort + ' | Fehler ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') + ' | Neu geladen ' + vd.loads +
-      '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') + ' | JS-Speicher ' + memInfo() +
-      '\nGesehenes freigeben: ' + (TRIM_ON ? 'an, ' + stats.trim + 'x' + (stats.trimLast ? ' (zuletzt ' + stats.trimLast + ')' : '') + ' | Keyframes erkannt: ' + stats.kf : 'aus');
+      '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') + ' | JS-Speicher ' + memInfo();
   }
   var started = Date.now(), box = null, boxTimer = null;
   function showBox() {
