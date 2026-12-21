@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.27 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.30 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -682,16 +682,61 @@
     : (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
-  var PATCH_PLAYER = !!(BUF_BYTES || LOUD_OFF);
-  stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
+  var PATCH_PLAYER = true;                        // 4K-Puffer passt sich immer an die Videorate an
+  stats.buf = 'wartet';
+  // ---------------------------------------------------------------------
+  // 4K-Puffer automatisch: Der TV-Browser (Opera) hat eine feste Grenze fuer
+  // Videodaten. Darin muessen liegen: der laufende Keyframe-Abschnitt (bei 4K60 HDR
+  // bis ~7 s), der naechste ankommende Block (~3-4 s) und der Vorrat. Der Vorrat
+  // wird daher je Video aus seiner Datenrate berechnet: Grenze - 11 s * Rate.
+  // Die Grenze wird beim ersten "Speicher voll" gemessen und gemerkt.
+  // ---------------------------------------------------------------------
+  var BUF_CAP = BUF_BYTES || 36700160;            // Menue-Stufe = Obergrenze
+  var MSE_KEY = 'n1tro-mse-limit', MSE_DEF = 67108864, RESERVE_S = 11, BUF_MIN = 12582912;
+  var mseLimit = 0;
+  try { mseLimit = +localStorage.getItem(MSE_KEY) || 0; } catch (e) {}
+  if (mseLimit && (mseLimit < 33554432 || mseLimit > 536870912)) mseLimit = 0;
+  stats.bufB = 0; stats.bufR = 0;
+  w.__n1B = function (avg, peak) {
+    var rate = avg > 0 ? avg : (peak > 0 ? peak * 0.7 : 0);
+    var b = BUF_CAP;
+    if (rate > 0) b = Math.max(BUF_MIN, Math.min(BUF_CAP, Math.floor((mseLimit || MSE_DEF) - rate * RESERVE_S)));
+    stats.bufB = b; stats.bufR = rate;
+    return b;
+  };
+  function learnLimit(est) {
+    stats.mseEst = est;
+    if (!(est >= 33554432 && est <= 536870912)) return;           // unplausibel -> ignorieren
+    if (!mseLimit || est < mseLimit) {
+      mseLimit = Math.floor(est);
+      try { localStorage.setItem(MSE_KEY, String(mseLimit)); } catch (e) {}
+    }
+  }
+  function bufInfo() {
+    if (!stats.bufB) return stats.buf;
+    return 'auto ' + Math.round(stats.bufB / 1048576) + ' MB (Grenze ' + Math.round((mseLimit || MSE_DEF) / 1048576) + ' MB ' +
+      (mseLimit ? 'gemessen' : 'angenommen') + (stats.bufR ? ', Video ' + (stats.bufR / 1048576).toFixed(1) + ' MB/s' : '') + ')';
+  }
   stats.loudP = LOUD_OFF ? 'wartet' : '';
   var lastPatch = { buf: false, loud: false }, loudPatched = false;
   function patchBuf(js) {
     var i = js.indexOf(BUF_OLD);
     if (i < 1 || js.indexOf(BUF_OLD, i + 1) !== -1) return null;           // genau einmal
-    if (js.charAt(i - 1) !== '=' || /\d/.test(js.charAt(i + BUF_OLD.length))) return null;
-    if (js.slice(Math.max(0, i - 120), i).indexOf('qualityOrdinal>1080') === -1) return null;
-    return js.slice(0, i) + BUF_BYTES + js.slice(i + BUF_OLD.length);
+    if (/\d/.test(js.charAt(i + BUF_OLD.length))) return null;
+    // "<fmt>.video.qualityOrdinal>1080&&!<pol>.<flag>&&(<pol>.<prop>=36700160"
+    var m = /([\w$]+)\.video\.qualityOrdinal>1080&&!([\w$]+)\.[\w$]+&&\(\2\.([\w$]+)=$/.exec(js.slice(Math.max(0, i - 160), i));
+    if (!m) return null;
+    var fmt = m[1], pol = m[2], prop = m[3], start = i - (pol.length + prop.length + 2);
+    var esc = function (t) { return t.replace(/\$/g, '\\$'); };
+    // Spitzenrate (Bytes/s) steht in derselben Funktion als "5*<fmt>.<peak>"
+    var pk = new RegExp('5\\*' + esc(fmt) + '\\.([\\w$]+)\\)').exec(js.slice(i, i + 2500));
+    if (!pk) return BUF_BYTES ? js.slice(0, i) + BUF_BYTES + js.slice(i + BUF_OLD.length) : null;
+    // Durchschnittsrate: im Format-Aufbau direkt hinter der Spitzenrate ("<peak>:d,<avg>:c,contentLength:")
+    var av = new RegExp('[,{]' + esc(pk[1]) + ':[\\w$]+,([\\w$]+):[\\w$]+,contentLength:').exec(js);
+    var rateArgs = (av ? fmt + '.' + av[1] : '0') + ',' + fmt + '.' + pk[1];
+    var expr = 'Object.defineProperty(' + pol + ',"' + prop + '",{configurable:!0,enumerable:!0,get:function(){' +
+      'return window.__n1B?window.__n1B(' + rateArgs + '):' + BUF_CAP + '},set:function(){}})';
+    return js.slice(0, start) + expr + js.slice(i + BUF_OLD.length);
   }
   // Lautheits-Angleichung: Verstaerkung = min(1, 10^(dB/20)) -> immer 1 (100 %)
   var LOUD_ANCHOR = '"agc",{stnorm:';
@@ -708,19 +753,19 @@
   function patchPlayerJs(js) {
     var out = js, r;
     lastPatch = { buf: false, loud: false };
-    if (BUF_BYTES && (r = patchBuf(out))) { out = r; lastPatch.buf = true; }
+    if ((r = patchBuf(out))) { out = r; lastPatch.buf = true; }
     if (LOUD_OFF && (r = patchLoud(out))) { out = r; lastPatch.loud = true; }
     return (lastPatch.buf || lastPatch.loud) ? out : null;
   }
   w.__n1troPatchPlayerJs = patchPlayerJs;
   function loadPatchedPlayer(el, url, set) {
     var done = false;
-    if (BUF_BYTES) stats.buf = 'laedt';
+    stats.buf = 'laedt';
     if (LOUD_OFF) stats.loudP = 'laedt';
     function plain(why) {
       if (done) return;
       done = true;
-      if (BUF_BYTES) stats.buf = why + ' -> Standard';
+      stats.buf = why + ' -> Standard';
       if (LOUD_OFF) stats.loudP = why + ' -> Sperre';
       set.call(el, url);
     }
@@ -739,11 +784,11 @@
       out = null;
       done = true;
       el.addEventListener('load', function () {
-        if (BUF_BYTES) stats.buf = lp.buf ? Math.round(BUF_BYTES / 1048576) + ' MB aktiv' : 'Stelle nicht gefunden -> Standard';
+        stats.buf = lp.buf ? 'auto, wartet auf Video' : 'Stelle nicht gefunden -> Standard';
         if (LOUD_OFF) { loudPatched = lp.loud; stats.loudP = lp.loud ? 'Player 100 %' : 'Stelle nicht gefunden -> Sperre'; }
         setTimeout(function () { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }, 1000);
       }, false);
-      el.addEventListener('error', function () { if (BUF_BYTES) stats.buf = 'Startfehler'; if (LOUD_OFF) stats.loudP = 'Startfehler'; }, false);
+      el.addEventListener('error', function () { stats.buf = 'Startfehler'; if (LOUD_OFF) stats.loudP = 'Startfehler'; }, false);
       set.call(el, blobUrl);
     };
     x.onerror = x.ontimeout = function () { clearTimeout(timer); plain('Ladefehler'); };
@@ -786,14 +831,39 @@
   // "Speicher voll" (nur mit Infokasten): TV lehnt neue Videodaten ab.
   // Ohne Infokasten wird hier nichts veraendert.
   // ---------------------------------------------------------------------
-  stats.quota = 0; stats.quotaAt = '';
-  if (showInfo && w.SourceBuffer && w.SourceBuffer.prototype && typeof w.SourceBuffer.prototype.appendBuffer === 'function') {
+  stats.quota = 0; stats.quotaAt = ''; stats.mseEst = 0;
+  if (w.SourceBuffer && w.SourceBuffer.prototype && typeof w.SourceBuffer.prototype.appendBuffer === 'function') {
     (function () {
       var oAppend = w.SourceBuffer.prototype.appendBuffer;
-      w.SourceBuffer.prototype.appendBuffer = function () {
-        try { return oAppend.apply(this, arguments); }
+      // Nur beobachten: Groesse jedes Blocks und wo der Puffer danach endet
+      function ended(sb) {
+        var p = sb.__n1p; sb.__n1p = 0;
+        if (!p) return;
+        var e = 0;
+        try { var b = sb.buffered; if (b.length) e = b.end(b.length - 1); } catch (x) {}
+        sb.__n1t.push([p, e]);
+        if (sb.__n1t.length > 400) sb.__n1t.splice(0, 100);
+      }
+      function retained(sb) {
+        var t = sb.__n1t, s0, sum = 0, k = 0;
+        try { var b = sb.buffered; if (!b.length) return 0; s0 = b.start(0); } catch (x) { return 0; }
+        while (k < t.length && t[k][1] <= s0) k++;
+        if (k) t.splice(0, k);
+        for (var i = 0; i < t.length; i++) sum += t[i][0];
+        return sum;
+      }
+      w.SourceBuffer.prototype.appendBuffer = function (data) {
+        var sb = this, n = (data && data.byteLength) || 0;
+        if (!sb.__n1t) {
+          sb.__n1t = []; sb.__n1p = 0;
+          try { sb.addEventListener('updateend', function () { ended(sb); }, false); } catch (x) {}
+        }
+        try { var r = oAppend.apply(this, arguments); sb.__n1p += n; return r; }
         catch (e) {
-          if (e && (e.name === 'QuotaExceededError' || e.code === 22)) { stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = hms(stats.quotaT); }
+          if (e && (e.name === 'QuotaExceededError' || e.code === 22)) {
+            stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = hms(stats.quotaT);
+            learnLimit(retained(sb) + n / 2);      // Grenze liegt zwischen Bestand und Bestand + Block
+          }
           throw e;
         }
       };
@@ -973,7 +1043,8 @@
       '\nStandbild: ' + vd.freeze + (vd.fsnap ? ' | letztes: ' + vd.fsnap : '') +
       '\nVideo-Anfragen: Abbrueche ' + mStat.abort + ' | Fehler ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') + ' | Neu geladen ' + vd.loads +
-      '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') + ' | JS-Speicher ' + memInfo();
+      '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') +
+        (stats.mseEst ? ' | gemessen ' + Math.round(stats.mseEst / 1048576) + ' MB' : '') + ' | JS-Speicher ' + memInfo();
   }
   var started = Date.now(), box = null, boxTimer = null;
   function showBox() {
@@ -993,7 +1064,7 @@
     }
     if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
-      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
+      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + bufInfo() + ' | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
