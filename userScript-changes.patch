@@ -3,11 +3,98 @@
 # Anwenden: git apply userScript-changes.patch  ->  npm ci && npm run build
 #           Ergebnis: dist/webOSUserScripts/userScript.js
 
+diff --git a/src/adblock.js b/src/adblock.js
+index 262062a..bfe59c1 100644
+--- a/src/adblock.js
++++ b/src/adblock.js
+@@ -57,7 +57,8 @@ const CONFIG_KEYS = {
+   GUEST_PROMPTS: 'hideGuestSignInPrompts',
+   EMOJI_FIX: 'enableLegacyEmojiFix',
+   ENDCARDS: 'hideEndcards',
+-  THUMBNAILS: 'upgradeThumbnails'
++  THUMBNAILS: 'upgradeThumbnails',
++  LOUDNESS: 'n1troLoudness'
+ };
+ 
+ const EMOJI_RE = /[\u00A9\u00AE\u203C\u2049\u2122\u2139\u2194-\u2199\u21A9\u21AA\u231A\u231B\u2328\u23CF\u23E9-\u23F3\u23F8-\u23FA\u24C2\u25AA\u25AB\u25B6\u25C0\u25FB-\u25FE\u2600-\u2604\u260E\u2611\u2614\u2615\u2618\u261D\u2620\u2622\u2623\u2626\u262A\u262E\u262F\u2638-\u263A\u2640\u2642\u2648-\u2653\u265F\u2660\u2663\u2665\u2666\u2668\u267B\u267E\u267F\u2692-\u2697\u2699\u269B\u269C\u26A0\u26A1\u26AA\u26AB\u26B0\u26B1\u26BD\u26BE\u26C4\u26C5\u26CE\u26CF\u26D1\u26D3\u26D4\u26E9\u26EA\u26F0-\u26F5\u26F7-\u26FA\u26FD\u2702\u2705\u2708-\u270D\u270F\u2712\u2714\u2716\u271D\u2721\u2728\u2733\u2734\u2744\u2747\u274C\u274E\u2753-\u2755\u2757\u2763\u2764\u2795-\u2797\u27A1\u27B0\u27BF\u2934\u2935\u2B05-\u2B07\u2B1B\u2B1C\u2B50\u2B55\u3030\u303D\u3297\u3299]|[\uD83C-\uDBFF][\uDC00-\uDFFF]/;
+@@ -108,8 +109,11 @@ function recomputeFilterFlags() {
+   cfgFlags.enableLegacyEmojiFix = cfgEmojiFixEffective;
+   cfgFlags.hideEndcards = !!cfgSnapshot[CONFIG_KEYS.ENDCARDS];
+   cfgFlags.upgradeThumbnails = !!cfgSnapshot[CONFIG_KEYS.THUMBNAILS];
++  // N1TR0: YouTube-Lautstaerke-Angleichung aus -> Lautheitswerte entfernen
++  cfgFlags.stripLoudness = cfgSnapshot[CONFIG_KEYS.LOUDNESS] === false;
+ 
+   anyFilterEnabled = !!(
++    cfgFlags.stripLoudness ||
+     cfgFlags.enableAdBlock ||
+     cfgFlags.enableTrackingBlock ||
+     cfgFlags.removeGlobalShorts ||
+@@ -410,6 +414,9 @@ function hookedParse(text, reviver) {
+     data.continuationContents === undefined
+   )
+     return data;
++  if (cfgFlags.stripLoudness) {
++    try { stripLoudnessData(data); } catch (e) { /* nie den Parse kaputt machen */ }
++  }
+   if (data.botguardData) return data;
+ 
+   try {
+@@ -897,6 +904,42 @@ function getByPath(obj, parts) {
+   return current;
+ }
+ 
++// N1TR0: YouTube senkt laute Videos per Lautheitswert ab und gibt den Zielwert
++// von Video zu Video weiter (nur nach unten). Der Hisense verliert die Absenkung
++// zudem beim Spulen. Ohne diese Werte rechnet der Player mit 100 %.
++const LOUDNESS_AUDIO_KEYS = ['loudnessDb', 'perceptualLoudnessDb', 'trackAbsoluteLoudnessLkfs', 'loudnessTargetLkfs', 'loudnessNormalizationConfig'];
++function stripLoudnessPlayer(pr) {
++  if (!pr || typeof pr !== 'object') return 0;
++  let n = 0;
++  const ac = pr.playerConfig && pr.playerConfig.audioConfig;
++  if (ac) {
++    for (let i = 0; i < LOUDNESS_AUDIO_KEYS.length; i++) {
++      if (ac[LOUDNESS_AUDIO_KEYS[i]] !== undefined) { delete ac[LOUDNESS_AUDIO_KEYS[i]]; n++; }
++    }
++  }
++  const sd = pr.streamingData;
++  if (sd) {
++    const lists = [sd.adaptiveFormats, sd.formats];
++    for (let i = 0; i < lists.length; i++) {
++      const l = lists[i];
++      if (!Array.isArray(l)) continue;
++      for (let j = 0; j < l.length; j++) {
++        const f = l[j];
++        if (!f) continue;
++        if (f.loudnessDb !== undefined) { delete f.loudnessDb; n++; }
++        if (f.trackAbsoluteLoudnessLkfs !== undefined) { delete f.trackAbsoluteLoudnessLkfs; n++; }
++      }
++    }
++  }
++  return n;
++}
++function stripLoudnessData(data) {
++  let n = 0;
++  if (data.playerConfig || data.streamingData) n += stripLoudnessPlayer(data);
++  if (data.playerResponse) n += stripLoudnessPlayer(data.playerResponse);
++  if (n) window.__n1troLoudParse = (window.__n1troLoudParse || 0) + 1;
++}
++
+ function clearArrayIfExists(obj, key) {
+   if (obj[key]?.length) { obj[key].length = 0; return 1; }
+   return 0;
+@@ -983,6 +1026,7 @@ function findObjects(haystack, needlesArray, maxDepth = 10) {
+  */
+ export function parseHookRequired() {
+   return !!(
++    cfgSnapshot[CONFIG_KEYS.LOUDNESS] === false ||
+     cfgSnapshot[CONFIG_KEYS.ADBLOCK] ||
+     cfgSnapshot[CONFIG_KEYS.GUEST_PROMPTS] ||
+     cfgSnapshot[CONFIG_KEYS.ENDCARDS] ||
 diff --git a/src/config.js b/src/config.js
-index e2c3c76..3e78cd0 100644
+index e2c3c76..5604a3e 100644
 --- a/src/config.js
 +++ b/src/config.js
-@@ -74,6 +74,19 @@ export const sbModesHighlight = {
+@@ -74,6 +74,20 @@ export const sbModesHighlight = {
    disable: 'Disable'
  };
  
@@ -20,14 +107,15 @@ index e2c3c76..3e78cd0 100644
 +
 +// N1TR0: Video-Puffer fuer Aufloesungen ueber 1080p (wird beim App-Start von boot.js gelesen)
 +export const n1troBuffer4kModes = {
-+  standard: 'Standard (35 MB)',
-+  mittel: 'Mittel (45 MB)'
++  standard: '35 MB (Standard)',
++  mb40: '40 MB',
++  mittel: '45 MB'
 +};
 +
  export const forcePreviewModes = {
    disabled: 'Disabled',
    force_on: 'Force On',
-@@ -137,7 +150,11 @@ const configOptions = new Map([
+@@ -137,7 +151,11 @@ const configOptions = new Map([
    ['forceHighResVideo', { default: false, desc: 'Force Max Quality' }],
    ['forceVideoCodec', { default: 'auto', desc: 'Force Video Codec' }],
    //['enablePlaybackSpeed', { default: true, desc: 'Playback Speed Control' }],
@@ -36,12 +124,12 @@ index e2c3c76..3e78cd0 100644
 +  ['n1troUiMode', { default: 'animation', desc: 'UI-Modus' }],
 +  ['n1troInfoBox', { default: false, desc: 'N1TR0 Infokasten (Diagnose)' }],
 +  ['n1troBuffer4k', { default: 'standard', desc: '4K-Puffer' }],
-+  ['n1troTrimBehind', { default: false, desc: 'Gesehenes freigeben (Test)' }]
++  ['n1troLoudness', { default: true, desc: 'YouTube-Lautstaerke-Angleichung' }]
  ]);
  
  // Register shortcut keys 0-9
 diff --git a/src/ui.js b/src/ui.js
-index 707caea..cc8ff41 100644
+index 707caea..b7c6504 100644
 --- a/src/ui.js
 +++ b/src/ui.js
 @@ -1,7 +1,7 @@
@@ -67,9 +155,17 @@ index 707caea..cc8ff41 100644
 +      hint('Zeigt unten links Verbindung, Fehler und Verlauf an | Gilt nach App-Neustart'),
 +      createCycleControl('n1troBuffer4k', configGetDesc('n1troBuffer4k'), Object.keys(n1troBuffer4kModes), n1troBuffer4kModes),
 +      hint('Vorrat fuer 1440p/4K | Zeigt der Infokasten "Speicher voll" ueber 0: zurueck auf Standard | Gilt nach App-Neustart'),
-+      createConfigCheckbox('n1troTrimBehind'),
-+      hint('Test: gibt schon geschautes Video frei | Bei Haengern wieder ausschalten | Gilt nach App-Neustart')
++      createConfigCheckbox('n1troLoudness'),
++      hint('Aus: immer 100 % - kein Leiserwerden ab dem 2. Lied, kein Sprung beim Spulen | Gilt nach App-Neustart')
 +    ]));
    
      elmContainer.appendChild(pageUITweaks);
  
+@@ -1533,6 +1546,7 @@ configAddChangeListener('hideGuestSignInPrompts', () => syncAdblockHook());
+ configAddChangeListener('hideEndcards', () => syncAdblockHook());
+ // Max Thumbnail Quality rewrites URLs inside the same JSON.parse hook.
+ configAddChangeListener('upgradeThumbnails', () => syncAdblockHook());
++configAddChangeListener('n1troLoudness', () => syncAdblockHook());
+ 
+ configAddChangeListener('videoShelfOpacity', () => {
+   // Cheap update — just retargets the CSS custom property and toggles the

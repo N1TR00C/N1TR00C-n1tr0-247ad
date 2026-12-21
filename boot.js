@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.23 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.27 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -107,6 +107,58 @@
   }
   w.__n1troMapUrl = mapUrl;
   function isApi(url) { return typeof url === 'string' && url.indexOf('/youtubei/') !== -1; }
+
+  // ---------------------------------------------------------------------
+  // YouTube-Lautstaerke-Angleichung (Menue). YouTube senkt laute Videos auf einen
+  // Zielwert ab und gibt diesen Zielwert von Video zu Video weiter (nur nach unten).
+  // Bei Musik: ab dem 2. Lied 1 s laut, dann leiser; nach Spulen wieder laut.
+  // Ausgeschaltet: Lautheitswerte aus der Player-Antwort entfernen -> jedes Video
+  // in Originallautstaerke (Statistik zeigt dann "Normalized 100%").
+  // ---------------------------------------------------------------------
+  var LOUD_OFF = menuCfg.n1troLoudness === false;
+  var PLAYER_API = /\/youtubei\/v\d+\/(player|get_watch|reel\/reel_item_watch)(\?|$)/;
+  var nParse = JSON.parse;                        // vor dem Menue-Hook gesichert
+  var LOUD_KEYS = ['loudnessDb', 'perceptualLoudnessDb', 'trackAbsoluteLoudnessLkfs', 'loudnessTargetLkfs', 'loudnessNormalizationConfig'];
+  stats.loud = 0;
+  function stripPlayer(o) {
+    var n = 0, i, j;
+    if (!o || typeof o !== 'object') return 0;
+    var ac = o.playerConfig && o.playerConfig.audioConfig;
+    if (ac) for (i = 0; i < LOUD_KEYS.length; i++) if (LOUD_KEYS[i] in ac) { delete ac[LOUD_KEYS[i]]; n++; }
+    var sd = o.streamingData, lists = sd ? [sd.adaptiveFormats, sd.formats] : [];
+    for (i = 0; i < lists.length; i++) {
+      var l = lists[i];
+      if (!l || !l.length) continue;
+      for (j = 0; j < l.length; j++) {
+        if (!l[j]) continue;
+        if ('loudnessDb' in l[j]) { delete l[j].loudnessDb; n++; }
+        if ('trackAbsoluteLoudnessLkfs' in l[j]) { delete l[j].trackAbsoluteLoudnessLkfs; n++; }
+      }
+    }
+    if (o.playerResponse) n += stripPlayer(o.playerResponse);
+    return n;
+  }
+  function stripLoudness(text) {
+    if (!text || text.indexOf('oudness') === -1) return text;
+    try {
+      var o = nParse.call(JSON, text), n = 0, i;
+      if (o && o.length && typeof o !== 'string') { for (i = 0; i < o.length; i++) n += stripPlayer(o[i]); }
+      else n = stripPlayer(o);
+      if (!n) return text;
+      stats.loud++;
+      return JSON.stringify(o);
+    } catch (e) { return text; }
+  }
+  function stripLoudnessBuf(buf) {                // fetch-Weg: Antwort kommt als ArrayBuffer
+    if (!w.TextDecoder || !w.TextEncoder || !(buf instanceof ArrayBuffer)) return buf;
+    try {
+      var t = new TextDecoder('utf-8').decode(new Uint8Array(buf)), t2 = stripLoudness(t);
+      if (t2 === t) return buf;
+      var u = new TextEncoder().encode(t2);
+      return u.byteLength === u.buffer.byteLength ? u.buffer : u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength);
+    } catch (e) { return buf; }
+  }
+  w.__n1troStripLoudness = stripLoudness;
 
   function patchBody(url, body) {
     if (typeof body !== 'string' || typeof url !== 'string') return body;
@@ -320,7 +372,7 @@
     this._m = String(method || 'GET').toUpperCase();
     this._u = mapUrl(typeof url === 'string' ? url : String(url), true);
     this._async = async !== false;
-    this._h = []; this._rh = ''; this._auth = false; this._histAdded = false; this._finished = false; this._aborted = false;
+    this._h = []; this._rh = ''; this._auth = false; this._histAdded = false; this._histPublic = false; this._finished = false; this._aborted = false;
     this.status = 0; this.statusText = ''; this.response = ''; this.responseText = ''; this.responseURL = '';
     this.readyState = 1;
     this._fire('readystatechange');
@@ -353,13 +405,13 @@
     if (this.readyState !== 1) throw new Error('InvalidStateError');
     body = patchBody(this._u, body);
     var hk = histKind(this._u);
-    if (hk && !this._auth && currentBearer()) {
+    if (hk && !this._histPublic && !this._auth && currentBearer()) {
       this._h.push(['Authorization', currentBearer()]);
       this._histAdded = true;
     }
     this._body = body;
     this._fire('loadstart');
-    if (MEDIA_RE.test(this._u)) mediaStart(this);
+    if (showInfo && MEDIA_RE.test(this._u)) mediaStart(this);   // Messung nur fuer den Infokasten
     var formData = typeof FormData !== 'undefined' && body instanceof FormData;
     if (RELAY_HOSTS.test(this._u) && this._async && !formData) this._sendRelay(body);
     else this._sendNative(body);
@@ -428,11 +480,15 @@
     this._finished = true;
     this.status = status; this.statusText = st || ''; this._rh = hd || this._rh; this.responseURL = url || this.responseURL || this._u;
     var rt = this.responseType;
-    if (rt === 'arraybuffer') { this.response = r; }
+    if (rt === 'arraybuffer') {
+      if (LOUD_OFF && r && PLAYER_API.test(this._u)) r = stripLoudnessBuf(r);
+      this.response = r;
+    }
     else if (rt === 'blob') {
       try { this.response = new Blob([r], { type: this.getResponseHeader('content-type') || '' }); } catch (e) { this.response = null; }
     } else {
       var text = typeof r === 'string' ? r : '';
+      if (LOUD_OFF && text && PLAYER_API.test(this._u)) text = stripLoudness(text);
       if (rt === 'json') { try { this.response = text ? JSON.parse(text) : null; } catch (e) { this.response = null; } }
       else { this.responseText = text; this.response = text; }
     }
@@ -484,6 +540,7 @@
   function sendHistory(method, url, body, withAuth) {
     var x = new FX();
     x.open(method, url, true);
+    x._histPublic = withAuth === false;
     x.withCredentials = true;
     var b = withAuth ? currentBearer() : null;
     if (b) { x._h.push(['Authorization', b]); x._histAdded = true; x._auth = true; }
@@ -616,29 +673,55 @@
   // Player unveraendert wie bisher.
   // ---------------------------------------------------------------------
   // YouTube gibt vorne zusaetzlich so viel Vorrat, wie hinten mehr als 11 s liegt
-  // (html5_min_readbehind_secs=11) -> ohne "Gesehenes freigeben" wachsen hinten UND vorne.
+  // (html5_min_readbehind_secs=11); alte Daten raeumt der Browser selbst weg.
   // 60 MB vorne waren am TV zu viel ("Speicher voll" -> YouTube setzt neu an und
   // verkleinert danach selbst seinen Puffer um je 20 %). Maximum daher 45 MB.
-  // Alte Einstellung "gross" zaehlt als Mittel.
+  // Stufen: Standard 35 MB (Original), 40 MB, 45 MB. Alte Einstellung "gross" zaehlt als 45.
   var BUF_SEL = menuCfg.n1troBuffer4k;
-  var BUF_BYTES = (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
+  var BUF_BYTES = BUF_SEL === 'mb40' ? 41943040
+    : (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
+  var PATCH_PLAYER = !!(BUF_BYTES || LOUD_OFF);
   stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
-  function patchPlayerJs(js) {
+  stats.loudP = LOUD_OFF ? 'wartet' : '';
+  var lastPatch = { buf: false, loud: false }, loudPatched = false;
+  function patchBuf(js) {
     var i = js.indexOf(BUF_OLD);
     if (i < 1 || js.indexOf(BUF_OLD, i + 1) !== -1) return null;           // genau einmal
     if (js.charAt(i - 1) !== '=' || /\d/.test(js.charAt(i + BUF_OLD.length))) return null;
     if (js.slice(Math.max(0, i - 120), i).indexOf('qualityOrdinal>1080') === -1) return null;
     return js.slice(0, i) + BUF_BYTES + js.slice(i + BUF_OLD.length);
   }
+  // Lautheits-Angleichung: Verstaerkung = min(1, 10^(dB/20)) -> immer 1 (100 %)
+  var LOUD_ANCHOR = '"agc",{stnorm:';
+  var LOUD_GAIN = 'Math.min(1,Math.pow(10,';
+  function patchLoud(js) {
+    var a = js.indexOf(LOUD_ANCHOR);
+    if (a < 0 || js.indexOf(LOUD_ANCHOR, a + 1) !== -1) return null;
+    var f = js.lastIndexOf('function ', a);
+    if (f < 0 || a - f > 3000) return null;
+    var seg = js.slice(f, a), parts = seg.split(LOUD_GAIN);
+    if (parts.length < 2 || parts.length > 3) return null;
+    return js.slice(0, f) + parts.join('Math.min(1,1||Math.pow(10,') + js.slice(a);
+  }
+  function patchPlayerJs(js) {
+    var out = js, r;
+    lastPatch = { buf: false, loud: false };
+    if (BUF_BYTES && (r = patchBuf(out))) { out = r; lastPatch.buf = true; }
+    if (LOUD_OFF && (r = patchLoud(out))) { out = r; lastPatch.loud = true; }
+    return (lastPatch.buf || lastPatch.loud) ? out : null;
+  }
   w.__n1troPatchPlayerJs = patchPlayerJs;
   function loadPatchedPlayer(el, url, set) {
     var done = false;
-    stats.buf = 'laedt';
+    if (BUF_BYTES) stats.buf = 'laedt';
+    if (LOUD_OFF) stats.loudP = 'laedt';
     function plain(why) {
       if (done) return;
-      done = true; stats.buf = why + ' -> Standard';
+      done = true;
+      if (BUF_BYTES) stats.buf = why + ' -> Standard';
+      if (LOUD_OFF) stats.loudP = why + ' -> Sperre';
       set.call(el, url);
     }
     var timer = setTimeout(function () { plain('Zeitlimit'); }, 15000);
@@ -648,7 +731,7 @@
       clearTimeout(timer);
       if (done) return;
       var js = x.status >= 200 && x.status < 300 ? x.responseText : '';
-      var out = js ? patchPlayerJs(js) : null;
+      var out = js ? patchPlayerJs(js) : null, lp = lastPatch;
       js = null;
       if (!out) { plain(x.status >= 200 && x.status < 300 ? 'Stelle nicht gefunden' : 'Ladefehler ' + x.status); return; }
       var blobUrl;
@@ -656,10 +739,11 @@
       out = null;
       done = true;
       el.addEventListener('load', function () {
-        stats.buf = Math.round(BUF_BYTES / 1048576) + ' MB aktiv';
+        if (BUF_BYTES) stats.buf = lp.buf ? Math.round(BUF_BYTES / 1048576) + ' MB aktiv' : 'Stelle nicht gefunden -> Standard';
+        if (LOUD_OFF) { loudPatched = lp.loud; stats.loudP = lp.loud ? 'Player 100 %' : 'Stelle nicht gefunden -> Sperre'; }
         setTimeout(function () { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }, 1000);
       }, false);
-      el.addEventListener('error', function () { stats.buf = 'Startfehler'; }, false);
+      el.addEventListener('error', function () { if (BUF_BYTES) stats.buf = 'Startfehler'; if (LOUD_OFF) stats.loudP = 'Startfehler'; }, false);
       set.call(el, blobUrl);
     };
     x.onerror = x.ontimeout = function () { clearTimeout(timer); plain('Ladefehler'); };
@@ -675,208 +759,46 @@
       configurable: true, enumerable: desc.enumerable, get: desc.get,
       set: function (v) {
         var m = typeof v === 'string' ? mapUrl(v, false) : v;
-        if (BUF_BYTES && typeof m === 'string' && PLAYER_JS.test(m)) { loadPatchedPlayer(this, m, desc.set); return; }
+        if (PATCH_PLAYER && typeof m === 'string' && PLAYER_JS.test(m)) { loadPatchedPlayer(this, m, desc.set); return; }
         desc.set.call(this, m);
       }
     });
   })();
   hookProp(w.HTMLImageElement, 'src', imgMap);
 
-  // ---------------------------------------------------------------------
-  // Gesehenes freigeben (Menue "Gesehenes freigeben", Standard: an)
-  // Der TV-Browser behaelt schon gespieltes Video, bis SEIN Limit erreicht ist.
-  // Der TV verkraftet aber weniger: bei hoher Datenrate (4K) laeuft er voll ->
-  // YouTube setzt neu an (0 Frames) oder bricht ab. Deshalb entfernen wir Video,
-  // das mehr als 3 s zurueckliegt, selbst (immer genau vor einem Keyframe).
-  // Kollisionsfrei: entfernt wird nur INNERHALB eines appendBuffer-Aufrufs des
-  // Players; seine Daten werden direkt danach angehaengt. Die Ereignisse des
-  // Entfernens sieht der Player nicht - fuer ihn sieht es aus wie ein normales
-  // Anhaengen. Ton wird nicht angefasst (klein).
-  // ---------------------------------------------------------------------
-  // Seit v0.7.23 nur noch auf ausdruecklichen Wunsch (Test): am TV hing der Player
-  // mehrfach kurz nach einer Freigabe ohne neue Anfrage.
-  var TRIM_ON = menuCfg.n1troTrimBehind === true;
-  var TRIM_KEEP = 3, TRIM_MIN = 2, TRIM_GAP = 3000;   // schneidet am letzten Keyframe, der >= 3 s zurueckliegt
-  stats.trim = 0; stats.trimLast = ''; stats.quota = 0; stats.quotaAt = ''; stats.kf = 0;
-  function clock(t) {
-    var x = new Date(t);
-    function p(n) { return (n < 10 ? '0' : '') + n; }
-    return p(x.getHours()) + ':' + p(x.getMinutes()) + ':' + p(x.getSeconds());
+  // Rueckfall, falls der Player nicht angepasst werden konnte: Absenkung (Lautstaerke
+  // unter 100 %) am Video selbst sperren. Stumm (0) bleibt erlaubt.
+  if (LOUD_OFF && w.HTMLMediaElement) {
+    (function () {
+      var P = w.HTMLMediaElement.prototype, vd = Object.getOwnPropertyDescriptor(P, 'volume');
+      if (!vd || !vd.set) return;
+      Object.defineProperty(P, 'volume', {
+        configurable: true, enumerable: vd.enumerable, get: vd.get,
+        set: function (v) {
+          if (!loudPatched && typeof v === 'number' && v > 0 && v < 1) { v = 1; stats.loudLock = (stats.loudLock || 0) + 1; }
+          vd.set.call(this, v);
+        }
+      });
+    })();
   }
-  (function hookMse() {
-    var MS = w.MediaSource, SB = w.SourceBuffer, ET = w.EventTarget && w.EventTarget.prototype;
-    if (!MS || !SB || !MS.prototype.addSourceBuffer || !SB.prototype.appendBuffer || !SB.prototype.remove) return;
-    var nAEL = (ET && ET.addEventListener) || SB.prototype.addEventListener;
-    var nREL = (ET && ET.removeEventListener) || SB.prototype.removeEventListener;
-    var oAdd = MS.prototype.addSourceBuffer, oAppend = SB.prototype.appendBuffer;
-    var oRemove = SB.prototype.remove, oAbort = SB.prototype.abort;
-    function isQuota(e) { return e && (e.name === 'QuotaExceededError' || e.code === 22); }
-    function noteQuota() { stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = clock(stats.quotaT); }
-    // MediaSource -> <video> zuordnen (fuer die aktuelle Abspielzeit)
-    if (w.URL && URL.createObjectURL) {
-      var oCreate = URL.createObjectURL;
-      URL.createObjectURL = function (obj) {
-        var u = oCreate.apply(URL, arguments);
-        try { if (obj instanceof MS) obj.__n1url = u; } catch (e) {}
-        return u;
-      };
-    }
-    function videoFor(ms) {
-      var vids = d.getElementsByTagName('video'), one = null, n = 0;
-      for (var i = 0; i < vids.length; i++) {
-        var v = vids[i];
-        if ((ms && ms.__n1url && v.currentSrc === ms.__n1url) || v.srcObject === ms) return v;
-        if (v.readyState > 0) { one = v; n++; }
-      }
-      return n === 1 ? one : null;
-    }
-    // Entfernen geht im Browser immer bis zum NAECHSTEN Keyframe weiter. YouTube-4K hat
-    // teils nur alle ~10 s einen Keyframe -> "bis 3 s zurueck" loeschte sonst Teile, die
-    // gerade laufen (Puffer zeigt 0). Darum merken wir uns die Keyframes (Anfang jedes
-    // WebM-Clusters) und schneiden nur genau davor.
-    function u8(x) {
-      try {
-        if (x instanceof ArrayBuffer) return new Uint8Array(x);
-        if (x && x.buffer instanceof ArrayBuffer) return new Uint8Array(x.buffer, x.byteOffset, x.byteLength);
-      } catch (e) {}
-      return null;
-    }
-    function vint(b, p) {                       // EBML-Laenge: [Wert, Bytes]
-      if (p >= b.length) return null;
-      var first = b[p], len = 1, mask = 0x80;
-      while (len <= 8 && !(first & mask)) { len++; mask >>= 1; }
-      if (len > 8 || p + len > b.length) return null;
-      var v = first & (mask - 1);
-      for (var i = 1; i < len; i++) v = v * 256 + b[p + i];
-      return [v, len];
-    }
-    function uint(b, p, n) { var v = 0; for (var i = 0; i < n; i++) v = v * 256 + b[p + i]; return v; }
-    function noteSegment(sb, data) {
-      var b = u8(data);
-      if (!b || b.length < 16) return;
-      if (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) {   // Init-Segment (neues Format)
-        sb.__n1kf = [];
-        var lim = Math.min(b.length - 8, 8192);
-        for (var i = 0; i < lim; i++) {
-          if (b[i] === 0x2A && b[i + 1] === 0xD7 && b[i + 2] === 0xB1) {         // TimecodeScale
-            var s1 = vint(b, i + 3);
-            if (s1 && s1[0] >= 1 && s1[0] <= 8) sb.__n1tcs = uint(b, i + 3 + s1[1], s1[0]) / 1e9;
-            break;
-          }
+
+  // ---------------------------------------------------------------------
+  // "Speicher voll" (nur mit Infokasten): TV lehnt neue Videodaten ab.
+  // Ohne Infokasten wird hier nichts veraendert.
+  // ---------------------------------------------------------------------
+  stats.quota = 0; stats.quotaAt = '';
+  if (showInfo && w.SourceBuffer && w.SourceBuffer.prototype && typeof w.SourceBuffer.prototype.appendBuffer === 'function') {
+    (function () {
+      var oAppend = w.SourceBuffer.prototype.appendBuffer;
+      w.SourceBuffer.prototype.appendBuffer = function () {
+        try { return oAppend.apply(this, arguments); }
+        catch (e) {
+          if (e && (e.name === 'QuotaExceededError' || e.code === 22)) { stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = hms(stats.quotaT); }
+          throw e;
         }
-        return;
-      }
-      if (!(b[0] === 0x1F && b[1] === 0x43 && b[2] === 0xB6 && b[3] === 0x75)) return;   // nur Cluster-Anfang
-      var cs = vint(b, 4); if (!cs) return;
-      var p = 4 + cs[1];
-      if (b[p] !== 0xE7) return;                                            // Timecode zuerst
-      var ts = vint(b, p + 1); if (!ts || ts[0] < 1 || ts[0] > 8) return;
-      var tc = uint(b, p + 1 + ts[1], ts[0]);
-      p = p + 1 + ts[1] + ts[0];
-      for (var k = 0; k < 3 && p < b.length - 8; k++) {                     // erster Block: Keyframe?
-        var id = b[p];
-        if (id === 0xA7 || id === 0xAB) { var es = vint(b, p + 1); if (!es) return; p += 1 + es[1] + es[0]; continue; }
-        if (id !== 0xA3) return;                                            // nur SimpleBlock auswerten
-        var bs = vint(b, p + 1); if (!bs) return;
-        var q = p + 1 + bs[1], tn = vint(b, q); if (!tn) return;
-        q += tn[1];
-        if (q + 2 >= b.length) return;
-        var rel = (b[q] << 8) | b[q + 1]; if (rel & 0x8000) rel -= 0x10000;
-        if (!(b[q + 2] & 0x80)) return;                                     // kein Keyframe
-        var scale = sb.__n1tcs || 0.001;
-        var t = (tc + rel) * scale + (sb.timestampOffset || 0);
-        var kf = sb.__n1kf || (sb.__n1kf = []);
-        if (kf.indexOf(t) === -1) { kf.push(t); stats.kf++; if (kf.length > 80) kf.shift(); }
-        return;
-      }
-    }
-    function trimRange(sb) {
-      var now = Date.now();
-      if (now - (sb.__n1last || 0) < TRIM_GAP) return null;
-      var kf = sb.__n1kf;
-      if (!kf || !kf.length) return null;
-      var v = videoFor(sb.__n1ms);
-      if (!v || v.seeking || v.readyState < 2) return null;
-      var b;
-      try { b = sb.buffered; } catch (e) { return null; }
-      if (!b || !b.length) return null;
-      var start = b.start(0), limit = v.currentTime - TRIM_KEEP, cut = -1;
-      for (var i = kf.length - 1; i >= 0; i--) {
-        if (kf[i] < start - 1) { kf.splice(i, 1); continue; }               // alte Eintraege weg
-        if (kf[i] <= limit && kf[i] > cut) cut = kf[i];
-      }
-      if (cut < 0) return null;
-      var end = cut - 0.01;                                                 // knapp VOR dem Keyframe
-      if (!(end - start >= TRIM_MIN)) return null;
-      sb.__n1last = now;
-      return [start, end];
-    }
-    function copyData(x) {
-      try {
-        if (x instanceof ArrayBuffer) return x.slice(0);
-        if (x && x.buffer instanceof ArrayBuffer) return new Uint8Array(x.buffer, x.byteOffset, x.byteLength).slice();
-      } catch (e) {}
-      return null;
-    }
-    // Ende des Entfernens: Player-Daten anhaengen, Ereignis vor dem Player verbergen
-    function onTrimEnd(e) {
-      if (!this.__n1busy) return;
-      this.__n1busy = false;
-      var data = this.__n1pend, aborted = this.__n1abort;
-      this.__n1pend = null; this.__n1abort = false;
-      if (aborted) return;                 // Player hat abgebrochen: er soll dieses Ende sehen
-      if (e) e.__n1skip = true;
-      if (!data) return;
-      try { oAppend.call(this, data); }
-      catch (err) {
-        if (isQuota(err)) noteQuota();
-        var sb = this;                     // wie ein fehlgeschlagenes Anhaengen melden
-        setTimeout(function () { try { sb.dispatchEvent(new Event('error')); sb.dispatchEvent(new Event('updateend')); } catch (x) {} }, 0);
-      }
-    }
-    var EVT = { updatestart: 1, update: 1, updateend: 1 };
-    if (TRIM_ON) {
-      SB.prototype.addEventListener = function (type, fn, opt) {
-        if (EVT[type] === 1 && typeof fn === 'function') {
-          if (!fn.__n1w) fn.__n1w = function (e) { if ((e && e.__n1skip) || this.__n1busy) return; return fn.apply(this, arguments); };
-          return nAEL.call(this, type, fn.__n1w, opt);
-        }
-        return nAEL.call(this, type, fn, opt);
       };
-      SB.prototype.removeEventListener = function (type, fn, opt) {
-        return nREL.call(this, type, (EVT[type] === 1 && fn && fn.__n1w) ? fn.__n1w : fn, opt);
-      };
-      if (oAbort) SB.prototype.abort = function () {
-        if (this.__n1busy) { this.__n1pend = null; this.__n1abort = true; return; }
-        return oAbort.apply(this, arguments);
-      };
-    }
-    MS.prototype.addSourceBuffer = function (mime) {
-      var sb = oAdd.apply(this, arguments);
-      try {
-        sb.__n1ms = this;
-        sb.__n1vid = /^video\//i.test(String(mime || ''));
-        if (TRIM_ON) nAEL.call(sb, 'updateend', onTrimEnd, false);   // vor dem Player registriert
-      } catch (e) {}
-      return sb;
-    };
-    SB.prototype.appendBuffer = function (data) {
-      if (TRIM_ON && this.__n1vid) { try { noteSegment(this, data); } catch (e) {} }
-      if (TRIM_ON && this.__n1vid && !this.updating && !this.__n1busy) {
-        var cut = trimRange(this), copy = cut && copyData(data);
-        if (copy) {
-          this.__n1busy = true; this.__n1pend = copy;
-          try {
-            oRemove.call(this, cut[0], cut[1]);
-            stats.trim++; stats.trimAt = Date.now(); stats.trimLast = (cut[1] - cut[0]).toFixed(0) + ' s um ' + clock(stats.trimAt);
-            return;
-          } catch (e) { this.__n1busy = false; this.__n1pend = null; }
-        }
-      }
-      try { return oAppend.apply(this, arguments); }
-      catch (e) { if (isQuota(e)) noteQuota(); throw e; }
-    };
-  })();
+    })();
+  }
   hookProp(w.HTMLIFrameElement, 'src', mapAsset);
 
   var fontCache = {};
@@ -957,7 +879,7 @@
         value = m;
       } else if (t === 'SCRIPT' || t === 'IFRAME') {
         value = mapUrl(value, false);
-        if (t === 'SCRIPT' && n === 'src' && BUF_BYTES && scriptSrcSet && PLAYER_JS.test(value)) { loadPatchedPlayer(this, value, scriptSrcSet); return; }
+        if (t === 'SCRIPT' && n === 'src' && PATCH_PLAYER && scriptSrcSet && PLAYER_JS.test(value)) { loadPatchedPlayer(this, value, scriptSrcSet); return; }
       }
     }
     return oSetAttr.call(this, name, value);
@@ -1042,7 +964,6 @@
       if (!fzOn && now - fzSince >= 1500) {
         fzOn = true; vd.freeze++;
         vd.fsnap = hms(now) + ', Vorrat ' + aheadOf(v).toFixed(1) + ' s, ' + openInfo() +
-          (stats.trimAt ? ', letzte Freigabe vor ' + ((now - stats.trimAt) / 1000).toFixed(1) + ' s' : '') +
           (stats.quotaT ? ', Speicher voll vor ' + ((now - stats.quotaT) / 1000).toFixed(0) + ' s' : '');
       }
     }, 500);
@@ -1052,8 +973,7 @@
       '\nStandbild: ' + vd.freeze + (vd.fsnap ? ' | letztes: ' + vd.fsnap : '') +
       '\nVideo-Anfragen: Abbrueche ' + mStat.abort + ' | Fehler ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') + ' | Neu geladen ' + vd.loads +
-      '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') + ' | JS-Speicher ' + memInfo() +
-      '\nGesehenes freigeben: ' + (TRIM_ON ? 'an, ' + stats.trim + 'x' + (stats.trimLast ? ' (zuletzt ' + stats.trimLast + ')' : '') + ' | Keyframes erkannt: ' + stats.kf : 'aus');
+      '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') + ' | JS-Speicher ' + memInfo();
   }
   var started = Date.now(), box = null, boxTimer = null;
   function showBox() {
@@ -1073,7 +993,7 @@
     }
     if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
-      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + '\n' +
+      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
