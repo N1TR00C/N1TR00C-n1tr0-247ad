@@ -215,7 +215,22 @@
     }
   }
 
-  load();
+  // Einmaliger Test (Skript + memtest.webm), danach normaler Start.
+  // Merker wird VOR dem Test gesetzt: haengt der Test, startet die App beim naechsten Mal normal.
+  var ONE_TEST = { id: 's1', js: 'streamtest.js', fn: 'N1TR0_STREAMTEST' }, otDone = false;
+  try { otDone = localStorage.getItem('n1tro-onetest') === ONE_TEST.id; } catch (e) {}
+  if (otDone || debug) load();
+  else {
+    try { localStorage.setItem('n1tro-onetest', ONE_TEST.id); } catch (e) {}
+    var ot = document.createElement('script');
+    ot.src = ONE_TEST.js + '?t=' + Date.now();
+    ot.onload = function () {
+      if (!window[ONE_TEST.fn]) { load(); return; }
+      window[ONE_TEST.fn](statusEl, document.getElementById('probe'), function () { setStatus('YouTube wird geladen ...'); load(); });
+    };
+    ot.onerror = function () { load(); };
+    document.body.appendChild(ot);
+  }
 })();
 </script>
 </body>
