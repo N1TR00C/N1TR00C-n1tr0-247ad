@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.40 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.41 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -841,6 +841,44 @@
       "}\n";
     return js.slice(0,a)+helper+js.slice(a,b)+anchor.replace("b.XB=W;","b.XB=n1AutoFormats(this,W);")+js.slice(b+anchor.length);
   }
+  // ---------------------------------------------------------------------
+  // Auto bis 4K, unabhaengig von den Namen im Player (YouTube benennt bei jedem
+  // Player-Update alles um). Der TV meldet ein 1920x1080-Fenster -> YouTube waehlt bei
+  // "Automatisch" hoechstens 1080p. Wie ein 4K-Fernseher mit doppelter Pixeldichte
+  // melden wir 3840x2160 - nur fuer genau 1920x1080 (Vollbild), kleine Vorschauen bleiben.
+  // ---------------------------------------------------------------------
+  w.__n1Vp = function (size) {
+    if (size && size.width === 1920 && size.height === 1080) { stats.vpN = (stats.vpN || 0) + 1; return { width: 3840, height: 2160 }; }
+    return size;
+  };
+  var VP_SABR_RE = /([\w$]+)=([\w$]+)\.([\w$]+)\(\),([\w$]+)=\1\.width,([\w$]+)=\1\.height;([\w$]+)\.([\w$]+)=Math\.max\(\4,([\w$]+)\);\6\.([\w$]+)=Math\.max\(\5,([\w$]+)\);/g;
+  var VP_CAP_RE = /var c=this\.([\w$]+)\((!!a\.[\w$]+\.[\w$]+)\);([\w$]+\(a\.videoData\)\|\|[\w$]+\(a\.videoData\);a=a\.[\w$]+\.videoInfos;)/g;
+  function patchViewport(js) {
+    var m1 = js.match(VP_SABR_RE), m2 = js.match(VP_CAP_RE);
+    if (!m1 || m1.length !== 1 || !m2 || m2.length !== 1 || js.indexOf('__n1Vp') >= 0) return null;
+    js = js.replace(VP_SABR_RE, function (all, h, c, f) {
+      return all.replace(h + '=' + c + '.' + f + '()', h + '=window.__n1Vp?window.__n1Vp(' + c + '.' + f + '()):' + c + '.' + f + '()');
+    });
+    return js.replace(VP_CAP_RE, 'var c=window.__n1Vp?window.__n1Vp(this.$1($2)):this.$1($2);$3');
+  }
+  // ---------------------------------------------------------------------
+  // Musik ("Titel" mit Noten-Symbol): Ein YouTube-Experiment spielt solche Lieder nur
+  // als Ton (ohne Video). Dieser Nur-Ton-Weg bleibt auf dem TV haengen ->
+  // "Unknown Audio Playback Warning: buffering timeout". Wir lassen die Lieder wie vorher
+  // als Video mit Cover-Bild laufen. Privat hochgeladene Titel und Podcasts bleiben Ton.
+  // ---------------------------------------------------------------------
+  w.__n1Ao = function () { stats.aoN = (stats.aoN || 0) + 1; return false; };
+  var AO_FLAGS = ['cast_prefer_audio_only_for_atv_and_uploads', 'kabuki_pangea_prefer_audio_only_for_atv_and_uploads'];
+  function patchAudioOnly(js) {
+    var n = 0;
+    for (var i = 0; i < AO_FLAGS.length; i++) {
+      var part = '.L("' + AO_FLAGS[i] + '")', at = js.indexOf(part);
+      if (at < 0 || js.indexOf(part, at + 1) !== -1) continue;
+      js = js.slice(0, at) + part + '&&(window.__n1Ao?window.__n1Ao():!1)' + js.slice(at + part.length);
+      n++;
+    }
+    return n ? js : null;
+  }
   var PERF_OLD = '.L("html5_disable_performance_downgrade")';
   function patchPerf(js) {
     var i = js.indexOf(PERF_OLD);
@@ -856,10 +894,13 @@
     if (LOUD_OFF && (r = patchLoud(out))) { out = r; lastPatch.loud = true; }
     if ((r = patchQuota(out))) { out = r; lastPatch.quota = true; }
     if ((r = patchAutoSize(out))) { out = r; lastPatch.autoSize = true; }
+    else if ((r = patchViewport(out))) { out = r; lastPatch.autoSize = true; lastPatch.viewport = true; }
+    if ((r = patchAudioOnly(out))) { out = r; lastPatch.audioOnly = true; }
+    stats.aoP = lastPatch.audioOnly ? 'als Video' : 'Stelle nicht gefunden';
     if (lastPatch.autoSize && lastPatch.quota && (r = patchAutoFormats(out))) { out = r; lastPatch.autoFormats = true; }
     stats.autoP = lastPatch.autoSize ? (lastPatch.autoFormats ? 'bis 4K' : 'Fenster 4K') : 'Stelle nicht gefunden';
     stats.quotaP = lastPatch.quota ? 'abwarten' : 'Stelle nicht gefunden';
-    return (lastPatch.buf || lastPatch.loud || lastPatch.quota || lastPatch.perf || lastPatch.autoSize) ? out : null;
+    return (lastPatch.buf || lastPatch.loud || lastPatch.quota || lastPatch.perf || lastPatch.autoSize || lastPatch.audioOnly) ? out : null;
   }
   w.__n1troPatchPlayerJs = patchPlayerJs;
   function loadPatchedPlayer(el, url, set) {
@@ -1170,7 +1211,7 @@
     }
     if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
-      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Auto: ' + (stats.autoP || 'wartet') + ', Leistungssperre ' + (stats.perfP || 'wartet') + ' (' + stats.perfCap + ') | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
+      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Auto: ' + (stats.autoP || 'wartet') + (stats.vpN ? ' (' + stats.vpN + 'x)' : '') + ', Musik: ' + (stats.aoP || 'wartet') + (stats.aoN ? ' (' + stats.aoN + 'x)' : '') + ', Leistungssperre ' + (stats.perfP || 'wartet') + ' (' + stats.perfCap + ') | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
