@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.23 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.23-guard1 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -609,27 +609,79 @@
   var mapAsset = function (v) { return mapUrl(v, false); };
 
   // ---------------------------------------------------------------------
-  // 4K-Puffer (Menue "4K-Puffer"): YouTubes Player reserviert fuer alles ueber
-  // 1080p fest 35 MB Video-Vorrat (bei 4K60 ca. 10 s). Auf Wunsch wird genau
-  // diese eine Zahl im Player-Skript beim Laden ersetzt. Klappt etwas nicht
-  // (Zahl nicht eindeutig gefunden, Ladefehler, 15 s Zeitlimit), laedt der
-  // Player unveraendert wie bisher.
-  // ---------------------------------------------------------------------
-  // YouTube gibt vorne zusaetzlich so viel Vorrat, wie hinten mehr als 11 s liegt
-  // (html5_min_readbehind_secs=11) -> ohne "Gesehenes freigeben" wachsen hinten UND vorne.
-  // 60 MB vorne waren am TV zu viel ("Speicher voll" -> YouTube setzt neu an und
-  // verkleinert danach selbst seinen Puffer um je 20 %). Maximum daher 45 MB.
-  // Alte Einstellung "gross" zaehlt als Mittel.
+  // 4K-Puffer. Standard ohne Test laedt das unveraenderte Playerskript.
+  // Auf Wunsch wird der alte 35-MiB-Grundwert wie in 0.7.23 auf 45 gesetzt.
+  // Unbekannter Player im Test -> Original, ohne manuelle Freigabe.
   var BUF_SEL = menuCfg.n1troBuffer4k;
   var BUF_BYTES = (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
-  stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
+  // AUS bleibt v0.7.23. Der Test braucht eine eindeutig erkennbare Zielberechnung.
+  // Nur bei 2160p-VOD den Zuschlag aus der Rueckschau ersetzen. Die nativen
+  // Sonderfaelle vor der Rechnung, Schlussbegrenzung und SABR bleiben erhalten.
+  var TRIM_REQUEST = menuCfg.n1troTrimBehind === true;
+  var TRIM_ON = false, guardReady = false;
+  var MIB = 1048576, videoQuota = 0, audioQuota = 0, otherQuota = 0;
+  var GUARD_LABEL = BUF_BYTES ? '45 MB' : '35 MB';
+  var LOAD_PLAYER = BUF_BYTES || TRIM_REQUEST;
+  // Zeilenumbrueche der Minifizierung schwanken. Nur kleine Suchfenster
+  // normalisieren, nie das ganze Skript kopieren oder umformatieren.
+  function locate(js, token, re, before, after) {
+    var cursor = 0, index, match = null;
+    while ((index = js.indexOf(token, cursor)) !== -1) {
+      cursor = index + token.length;
+      var first = Math.max(0, index - before), chunk = js.slice(first, cursor + after);
+      var flat = chunk.replace(/[\r\n]/g, ''), m = re.exec(flat);
+      if (!m) continue;
+      var end = m.index + m[0].length, j = 0;
+      while (end && j < chunk.length) {
+        var ch = chunk.charAt(j++);
+        if (ch !== '\r' && ch !== '\n') end--;
+      }
+      m.end = first + j;
+      if (match && match.end !== m.end) return null;
+      match = m;
+    }
+    return match;
+  }
+  function guardPatch(js, i) {
+    if (!guardReady) return null;
+    var anchor = /if\(b\.([\w$]+)\.info\.audio\)var e=a\.policy\.([\w$]+);else\{c=a\.policy;var f=\(d=\(e=b\.\1\.info\.video\)==null\?void 0:e\.qualityOrdinal\)!=null\?d:0;e=c\.([\w$]+)>0&&f<=1080\?Math\.min\(c\.([\w$]+),c\.\3\):c\.\4\}e\/=b\.[\w$]+\*a\.policy\.[\w$]+;/;
+    var m = locate(js, 'qualityOrdinal', anchor, 250, 230);
+    if (!m) return null;
+    var at = m.end;
+    var head = js.slice(Math.max(0, i - 100), i);
+    if (head.slice(-(m[4].length + 3)) !== 'a.' + m[4] + '=') return null;
+    var body = js.slice(at, at + 540).replace(/[\r\n]/g, '');
+    var bonus = /^a\.policy\.([\w$]+)>0&&a\.([\w$]+)&&[\w$]+\(a\.\2\)&&\(b=b\.([\w$]+)\.info\.video\?a\.\2\.([\w$]+):a\.\2\.[\w$]+\)&&!b\.[\w$]+\(\)&&\(b=b\.[\w$]+\(\),d=[\w$]+\(b,a\.getCurrentTime\(\)\),d>=0&&\(b=a\.getCurrentTime\(\)-b\.start\(d\),e\+=Math\.max\(0,Math\.min\(b-a\.policy\.\1,\s*a\.policy\.([\w$]+)\)\)\)\);a\.policy\.([\w$]+)>0&&\(e=Math\.min\(e,a\.policy\.\6\)\);return e\}/.exec(body);
+    if (!bonus || bonus[3] !== m[1]) return null;
+    var cfgFields = locate(js, 'html5_min_readbehind_secs', /this\.([\w$]+)=[\w$]+\(this\.[\w$]+\.experiments,"html5_min_readbehind_secs"\);\s*this\.([\w$]+)=[\w$]+\(this\.[\w$]+\.experiments,"html5_min_readbehind_cap_secs"\)/, 135, 205);
+    if (!cfgFields || cfgFields[1] !== bonus[1] || cfgFields[2] !== bonus[5]) return null;
+    var vod = locate(js, 'isLivePlayback', /if\(a\.([\w$]+)\.getVideoData\(\)\.isLivePlayback\)return!1;var b=a\.\1\.[\w$]+\(\);if\(!b\)return!1;b=b\.getDuration\(\);if\(a\.([\w$]+)&&a\.\2\.[\w$]+&&a\.\2\.([\w$]+)\)/, 135, 205);
+    if (!vod || vod[2] !== bonus[2] || vod[3] !== bonus[4]) return null;
+    var ms = 'a.' + bonus[2];
+    var hook = 'var n1VGuard=typeof window!=="undefined"&&typeof window.__n1VGuard==="function"?' +
+      'window.__n1VGuard(a,a.' + vod[1] + ',' + ms + '&&' + ms + '.' + bonus[4] +
+      ',f,e,a.policy.' + m[4] + ',a.policy.' + m[2] + ',b.' + m[1] + '.info.audio):0;' +
+      'if(n1VGuard>0)e=n1VGuard;else ';
+    var out = js.slice(0, at) + hook + js.slice(at);
+    if (BUF_BYTES) {
+      var pos = i < at ? i : i + hook.length;
+      out = out.slice(0, pos) + BUF_BYTES + out.slice(pos + BUF_OLD.length);
+    }
+    return out;
+  }
+
+  stats.buf = LOAD_PLAYER ? 'wartet' : 'Standard 35 MB';
   function patchPlayerJs(js) {
     var i = js.indexOf(BUF_OLD);
     if (i < 1 || js.indexOf(BUF_OLD, i + 1) !== -1) return null;           // genau einmal
     if (js.charAt(i - 1) !== '=' || /\d/.test(js.charAt(i + BUF_OLD.length))) return null;
     if (js.slice(Math.max(0, i - 120), i).indexOf('qualityOrdinal>1080') === -1) return null;
+    if (TRIM_REQUEST) {
+      try { return guardPatch(js, i); } catch (ignore) { return null; }
+    }
+    if (!BUF_BYTES) return null;
     return js.slice(0, i) + BUF_BYTES + js.slice(i + BUF_OLD.length);
   }
   w.__n1troPatchPlayerJs = patchPlayerJs;
@@ -654,12 +706,12 @@
       var blobUrl;
       try { blobUrl = URL.createObjectURL(new Blob([out], { type: 'text/javascript' })); } catch (e) { plain('Blob-Fehler'); return; }
       out = null;
-      done = true;
+      done = true; TRIM_ON = TRIM_REQUEST;
       el.addEventListener('load', function () {
-        stats.buf = Math.round(BUF_BYTES / 1048576) + ' MB aktiv';
+        stats.buf = GUARD_LABEL + ' aktiv';
         setTimeout(function () { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }, 1000);
       }, false);
-      el.addEventListener('error', function () { stats.buf = 'Startfehler'; }, false);
+      el.addEventListener('error', function () { TRIM_ON = false; stats.buf = 'Startfehler'; }, false);
       set.call(el, blobUrl);
     };
     x.onerror = x.ontimeout = function () { clearTimeout(timer); plain('Ladefehler'); };
@@ -675,28 +727,15 @@
       configurable: true, enumerable: desc.enumerable, get: desc.get,
       set: function (v) {
         var m = typeof v === 'string' ? mapUrl(v, false) : v;
-        if (BUF_BYTES && typeof m === 'string' && PLAYER_JS.test(m)) { loadPatchedPlayer(this, m, desc.set); return; }
+        if (LOAD_PLAYER && typeof m === 'string' && PLAYER_JS.test(m)) { loadPatchedPlayer(this, m, desc.set); return; }
         desc.set.call(this, m);
       }
     });
   })();
   hookProp(w.HTMLImageElement, 'src', imgMap);
 
-  // ---------------------------------------------------------------------
-  // Gesehenes freigeben (Menue "Gesehenes freigeben", Standard: an)
-  // Der TV-Browser behaelt schon gespieltes Video, bis SEIN Limit erreicht ist.
-  // Der TV verkraftet aber weniger: bei hoher Datenrate (4K) laeuft er voll ->
-  // YouTube setzt neu an (0 Frames) oder bricht ab. Deshalb entfernen wir Video,
-  // das mehr als 3 s zurueckliegt, selbst (immer genau vor einem Keyframe).
-  // Kollisionsfrei: entfernt wird nur INNERHALB eines appendBuffer-Aufrufs des
-  // Players; seine Daten werden direkt danach angehaengt. Die Ereignisse des
-  // Entfernens sieht der Player nicht - fuer ihn sieht es aus wie ein normales
-  // Anhaengen. Ton wird nicht angefasst (klein).
-  // ---------------------------------------------------------------------
-  // Seit v0.7.23 nur noch auf ausdruecklichen Wunsch (Test): am TV hing der Player
-  // mehrfach kurz nach einer Freigabe ohne neue Anfrage.
-  var TRIM_ON = menuCfg.n1troTrimBehind === true;
-  var TRIM_KEEP = 3, TRIM_MIN = 2, TRIM_GAP = 3000;   // schneidet am letzten Keyframe, der >= 3 s zurueckliegt
+  // Der Test veraendert weder XHR noch den Ablauf von appendBuffer/abort.
+  // Nur echte, abgeschlossene WebM-Anhaenge liefern Zeit- und Groessendaten.
   stats.trim = 0; stats.trimLast = ''; stats.quota = 0; stats.quotaAt = ''; stats.kf = 0;
   function clock(t) {
     var x = new Date(t);
@@ -704,36 +743,25 @@
     return p(x.getHours()) + ':' + p(x.getMinutes()) + ':' + p(x.getSeconds());
   }
   (function hookMse() {
-    var MS = w.MediaSource, SB = w.SourceBuffer, ET = w.EventTarget && w.EventTarget.prototype;
-    if (!MS || !SB || !MS.prototype.addSourceBuffer || !SB.prototype.appendBuffer || !SB.prototype.remove) return;
-    var nAEL = (ET && ET.addEventListener) || SB.prototype.addEventListener;
-    var nREL = (ET && ET.removeEventListener) || SB.prototype.removeEventListener;
+    var MS = w.MediaSource, SB = w.SourceBuffer;
+    if (!MS || !SB || !MS.prototype.addSourceBuffer || !SB.prototype.appendBuffer) return;
     var oAdd = MS.prototype.addSourceBuffer, oAppend = SB.prototype.appendBuffer;
-    var oRemove = SB.prototype.remove, oAbort = SB.prototype.abort;
-    function isQuota(e) { return e && (e.name === 'QuotaExceededError' || e.code === 22); }
-    function noteQuota() { stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = clock(stats.quotaT); }
-    // MediaSource -> <video> zuordnen (fuer die aktuelle Abspielzeit)
-    if (w.URL && URL.createObjectURL) {
-      var oCreate = URL.createObjectURL;
-      URL.createObjectURL = function (obj) {
-        var u = oCreate.apply(URL, arguments);
-        try { if (obj instanceof MS) obj.__n1url = u; } catch (e) {}
-        return u;
-      };
+    var generation = 0;
+    function noteQuota(sb) {
+      stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = clock(stats.quotaT);
+      if (sb.__n1kind === 'video') videoQuota++;
+      else if (sb.__n1kind === 'audio') audioQuota++;
+      else otherQuota++;
     }
+    function changed() { generation++; }
     function videoFor(ms) {
-      var vids = d.getElementsByTagName('video'), one = null, n = 0;
-      for (var i = 0; i < vids.length; i++) {
-        var v = vids[i];
-        if ((ms && ms.__n1url && v.currentSrc === ms.__n1url) || v.srcObject === ms) return v;
-        if (v.readyState > 0) { one = v; n++; }
+      var vs = d.getElementsByTagName('video');
+      for (var i = 0; i < vs.length; i++) {
+        if (vs[i].srcObject === ms || (ms.__n1url && vs[i].currentSrc === ms.__n1url)) return vs[i];
       }
-      return n === 1 ? one : null;
+      return null;
     }
-    // Entfernen geht im Browser immer bis zum NAECHSTEN Keyframe weiter. YouTube-4K hat
-    // teils nur alle ~10 s einen Keyframe -> "bis 3 s zurueck" loeschte sonst Teile, die
-    // gerade laufen (Puffer zeigt 0). Darum merken wir uns die Keyframes (Anfang jedes
-    // WebM-Clusters) und schneiden nur genau davor.
+    // Nur WebM-Cluster mit bestaetigtem Schluesselbild am Anfang verwenden.
     function u8(x) {
       try {
         if (x instanceof ArrayBuffer) return new Uint8Array(x);
@@ -751,20 +779,21 @@
       return [v, len];
     }
     function uint(b, p, n) { var v = 0; for (var i = 0; i < n; i++) v = v * 256 + b[p + i]; return v; }
-    function noteSegment(sb, data) {
+    function segmentKey(sb, data) {
       var b = u8(data);
       if (!b || b.length < 16) return;
       if (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) {   // Init-Segment (neues Format)
-        sb.__n1kf = [];
+        sb.__n1tcs = 0.001;
         var lim = Math.min(b.length - 8, 8192);
         for (var i = 0; i < lim; i++) {
           if (b[i] === 0x2A && b[i + 1] === 0xD7 && b[i + 2] === 0xB1) {         // TimecodeScale
             var s1 = vint(b, i + 3);
-            if (s1 && s1[0] >= 1 && s1[0] <= 8) sb.__n1tcs = uint(b, i + 3 + s1[1], s1[0]) / 1e9;
+            if (!s1 || s1[0] < 1 || s1[0] > 8 || i + 3 + s1[1] + s1[0] > b.length) sb.__n1tcs = -1;
+            else sb.__n1tcs = uint(b, i + 3 + s1[1], s1[0]) / 1e9;
             break;
           }
         }
-        return;
+        return -2;
       }
       if (!(b[0] === 0x1F && b[1] === 0x43 && b[2] === 0xB6 && b[3] === 0x75)) return;   // nur Cluster-Anfang
       var cs = vint(b, 4); if (!cs) return;
@@ -780,101 +809,202 @@
         var bs = vint(b, p + 1); if (!bs) return;
         var q = p + 1 + bs[1], tn = vint(b, q); if (!tn) return;
         q += tn[1];
-        if (q + 2 >= b.length) return;
+        if (tn[0] < 1 || bs[0] < tn[1] + 4 || q + 2 >= b.length) return;
         var rel = (b[q] << 8) | b[q + 1]; if (rel & 0x8000) rel -= 0x10000;
         if (!(b[q + 2] & 0x80)) return;                                     // kein Keyframe
-        var scale = sb.__n1tcs || 0.001;
+        var scale = sb.__n1tcs === undefined ? 0.001 : sb.__n1tcs;
+        if (!(scale > 0) || !isFinite(scale)) return;
         var t = (tc + rel) * scale + (sb.timestampOffset || 0);
-        var kf = sb.__n1kf || (sb.__n1kf = []);
-        if (kf.indexOf(t) === -1) { kf.push(t); stats.kf++; if (kf.length > 80) kf.shift(); }
-        return;
+        return isFinite(t) && t >= 0 ? t : -1;
       }
     }
-    function trimRange(sb) {
-      var now = Date.now();
-      if (now - (sb.__n1last || 0) < TRIM_GAP) return null;
-      var kf = sb.__n1kf;
-      if (!kf || !kf.length) return null;
-      var v = videoFor(sb.__n1ms);
-      if (!v || v.seeking || v.readyState < 2) return null;
-      var b;
-      try { b = sb.buffered; } catch (e) { return null; }
-      if (!b || !b.length) return null;
-      var start = b.start(0), limit = v.currentTime - TRIM_KEEP, cut = -1;
-      for (var i = kf.length - 1; i >= 0; i--) {
-        if (kf[i] < start - 1) { kf.splice(i, 1); continue; }               // alte Eintraege weg
-        if (kf[i] <= limit && kf[i] > cut) cut = kf[i];
-      }
-      if (cut < 0) return null;
-      var end = cut - 0.01;                                                 // knapp VOR dem Keyframe
-      if (!(end - start >= TRIM_MIN)) return null;
-      sb.__n1last = now;
-      return [start, end];
+    function reset(sb, s) {
+      sb.__n1kf = []; s.samples = []; s.rate = 0; s.maxBytes = 0;
+      s.pending = null; s.cut = null; s.generation = generation; s.offset = sb.timestampOffset;
+      s.next = Date.now() + 1800;
     }
-    function copyData(x) {
+    function updateRate(s, bytes, begin, end) {
+      var a = s.samples, n = a.length;
+      if (!(bytes > 0 && end > begin && end - begin < 30)) return;
+      if (n && Math.abs(a[n - 1].end - begin) > 0.15) a.length = 0;
+      a.push({ start: begin, end: end, bytes: bytes });
+      while (a.length > 12 || (a.length > 2 && end - a[1].start >= 14)) a.shift();
+      var span = end - a[0].start, sum = 0, peak = 0;
+      for (var i = 0; i < a.length; i++) {
+        sum += a[i].bytes; peak = Math.max(peak, a[i].bytes);
+      }
+      s.rate = span >= 4 ? sum / span : 0;
+      s.maxBytes = peak;
+    }
+    function onUpdate() {
+      var s = this.__n1s, cut = s.cut, p = s.pending;
+      s.cut = s.pending = null;
       try {
-        if (x instanceof ArrayBuffer) return x.slice(0);
-        if (x && x.buffer instanceof ArrayBuffer) return new Uint8Array(x.buffer, x.byteOffset, x.byteLength).slice();
-      } catch (e) {}
-      return null;
-    }
-    // Ende des Entfernens: Player-Daten anhaengen, Ereignis vor dem Player verbergen
-    function onTrimEnd(e) {
-      if (!this.__n1busy) return;
-      this.__n1busy = false;
-      var data = this.__n1pend, aborted = this.__n1abort;
-      this.__n1pend = null; this.__n1abort = false;
-      if (aborted) return;                 // Player hat abgebrochen: er soll dieses Ende sehen
-      if (e) e.__n1skip = true;
-      if (!data) return;
-      try { oAppend.call(this, data); }
-      catch (err) {
-        if (isQuota(err)) noteQuota();
-        var sb = this;                     // wie ein fehlgeschlagenes Anhaengen melden
-        setTimeout(function () { try { sb.dispatchEvent(new Event('error')); sb.dispatchEvent(new Event('updateend')); } catch (x) {} }, 0);
-      }
-    }
-    var EVT = { updatestart: 1, update: 1, updateend: 1 };
-    if (TRIM_ON) {
-      SB.prototype.addEventListener = function (type, fn, opt) {
-        if (EVT[type] === 1 && typeof fn === 'function') {
-          if (!fn.__n1w) fn.__n1w = function (e) { if ((e && e.__n1skip) || this.__n1busy) return; return fn.apply(this, arguments); };
-          return nAEL.call(this, type, fn.__n1w, opt);
+        if (s.generation !== generation || s.offset !== this.timestampOffset) { reset(this, s); return; }
+        var b = this.buffered;
+        if (cut) {
+          if (b.length !== 1 || Math.abs(b.start(0) - cut.to) > 0.15 ||
+              Math.abs(b.end(0) - cut.end) > 0.15) { s.stop = true; return; }
+          stats.trim++; stats.trimAt = Date.now();
+          stats.trimLast = (b.start(0) - cut.from).toFixed(0) + ' s um ' + clock(stats.trimAt);
+          return;
         }
-        return nAEL.call(this, type, fn, opt);
-      };
-      SB.prototype.removeEventListener = function (type, fn, opt) {
-        return nREL.call(this, type, (EVT[type] === 1 && fn && fn.__n1w) ? fn.__n1w : fn, opt);
-      };
-      if (oAbort) SB.prototype.abort = function () {
-        if (this.__n1busy) { this.__n1pend = null; this.__n1abort = true; return; }
-        return oAbort.apply(this, arguments);
+        if (!p || b.length !== 1) return;
+        var begin = Math.max(b.start(0), p.end), end = b.end(0);
+        if (!(end > begin)) return;
+        if (p.key >= 0 && Math.abs(p.key - begin) <= 0.15 && p.key < end) {
+          var k = this.__n1kf;
+          if (!k.length || p.key > k[k.length - 1]) {
+            k.push(p.key); stats.kf++; if (k.length > 80) k.shift();
+          }
+        }
+        updateRate(s, p.bytes, begin, end);
+      } catch (ignore) { s.stop = true; }
+    }
+    function onFailure() {
+      var s = this.__n1s;
+      if (s.cut) s.stop = true;
+      reset(this, s);
+    }
+    function onEnd() {
+      var s = this.__n1s;
+      if (!this.updating && (s.pending || s.cut)) onFailure.call(this);
+    }
+    function idleTrim(sb, s, wrapper, loader, epoch) {
+      s.timer = false;
+      try {
+        if (epoch !== generation || s.generation !== epoch || s.stop || stats.quota ||
+            !s.active || s.pending || s.cut || sb.updating || mediaActive || loader.isSuspended ||
+            (typeof loader.isSeeking === 'function' && loader.isSeeking())) return;
+        var ms = s.ms, v = videoFor(ms), list = ms.sourceBuffers, attached = false;
+        if (ms.readyState !== 'open' || !list || !v || v.readyState < 3 || v.paused ||
+            v.ended || v.seeking || v.error || v.videoHeight !== 2160 || !isFinite(v.duration) ||
+            v.duration <= 0 || v.playbackRate !== 1 || sb.timestampOffset !== s.offset ||
+            (sb.mode && sb.mode !== 'segments')) return;
+        for (var j = 0; j < list.length; j++) {
+          if (list[j].updating) return;
+          if (list[j] === sb) attached = true;
+        }
+        if (!attached || sourceOf(wrapper) !== sb) return;
+        var t = v.currentTime, b = sb.buffered, both = v.buffered;
+        if (!(t > 12 && Math.abs(t - loader.getCurrentTime()) < 0.5) || b.length !== 1 ||
+            both.length !== 1 || both.start(0) > t || both.end(0) - t < 8 ||
+            t - b.start(0) < 14 || b.end(0) - t < 8) return;
+        var keys = sb.__n1kf, cut = -1, later = false;
+        // Mindestens ein weiteres vollstaendiges Schluesselbild vor der Abspielposition.
+        for (var i = keys.length - 1; i >= 0; i--) {
+          if (keys[i] > t - 1) continue;
+          if (later && keys[i] <= t - 6) { cut = keys[i]; break; }
+          later = true;
+        }
+        if (cut - b.start(0) < 4) return;
+        s.cut = { from: b.start(0), to: cut, end: b.end(0) };
+        s.next = Date.now() + 5500;
+        // Der Player verwaltet seinen eigenen Bereichs-Cache. Sein normales
+        // remove verwenden und alle echten Ereignisse an ihn durchlassen.
+        wrapper.remove(s.cut.from, cut - 0.01);
+        if (!sb.updating && s.cut) { s.cut = null; s.stop = true; }
+      } catch (ignore) { s.cut = null; s.stop = true; }
+    }
+    function sourceOf(wrapper) {
+      if (!wrapper) return null;
+      if (wrapper.qb instanceof SB) return wrapper.qb;
+      // Minifizierte Feldnamen koennen wechseln. Nur einen eindeutigen Treffer nutzen.
+      var found = null;
+      for (var k in wrapper) {
+        if (Object.prototype.hasOwnProperty.call(wrapper, k) && wrapper[k] instanceof SB) {
+          if (found && found !== wrapper[k]) return null;
+          found = wrapper[k];
+        }
+      }
+      return found;
+    }
+    function target(loader, owner, wrapper, quality, base, videoBytes, audioBytes, audio) {
+      try {
+        if (!TRIM_ON || !(base > 0 && isFinite(base)) || !owner ||
+            typeof owner.getVideoData !== 'function') return 0;
+        if (audio) {
+          if (!audioQuota || !(audioBytes > 0)) return 0;
+          var track = loader.videoTrack, info = track && track.da && track.da.info;
+          if (!info || !info.video || info.video.qualityOrdinal !== 2160 ||
+              owner.getVideoData().isLivePlayback !== false) return 0;
+          return base * Math.min(1, (audioQuota === 1 ? 3 : 2) * MIB / audioBytes);
+        }
+        var sb = sourceOf(wrapper), s = sb && sb.__n1s;
+        if (s) s.active = false;
+        if (quality !== 2160 || !(videoBytes > 0) || owner.getVideoData().isLivePlayback !== false) return 0;
+        // Kein Zuschlag aus der Rueckschau. Bereits kleinere Playerziele nie anheben.
+        var fails = videoQuota + otherQuota;
+        var ceiling = fails ? (fails === 1 ? 28 : 22) * MIB : (BUF_BYTES || 35 * MIB);
+        var budget = Math.min(ceiling, videoBytes), goal = base * (budget / videoBytes);
+        if (!s || s.stop) return goal;
+        s.active = true;
+        if (s.generation !== generation || s.offset !== sb.timestampOffset) reset(sb, s);
+        // Ganze Anhaenge koennen ueber das Ziel hinausschiessen. Bei hohen
+        // gemessenen Byteraten einen Teil des naechsten Blocks einkalkulieren.
+        if (s.rate > 0) {
+          var reserve = Math.min(5 * MIB, s.maxBytes / 2);
+          goal = Math.min(goal, Math.max(8, (budget - reserve) / s.rate));
+        }
+        if (!stats.quota && !s.timer && !s.cut && sb.__n1kf.length >= 2 &&
+            Date.now() >= s.next && typeof wrapper.remove === 'function') {
+          s.next = Date.now() + 1100; s.timer = true;
+          var epoch = generation;
+          setTimeout(function () { idleTrim(sb, s, wrapper, loader, epoch); }, 180);
+        }
+        return goal;
+      } catch (ignore) { return 0; }
+    }
+    if (TRIM_REQUEST) {
+      w.__n1VGuard = target;
+      guardReady = true;
+      d.addEventListener('seeking', changed, true);
+      d.addEventListener('emptied', changed, true);
+      if (w.URL && URL.createObjectURL) {
+        var oCreate = URL.createObjectURL;
+        URL.createObjectURL = function (obj) {
+          var u = oCreate.apply(URL, arguments);
+          try { if (obj instanceof MS) obj.__n1url = u; } catch (ignore) {}
+          return u;
+        };
+      }
+      MS.prototype.addSourceBuffer = function (mime) {
+        var sb = oAdd.apply(this, arguments);
+        try {
+          mime = String(mime || '');
+          sb.__n1kind = /^video\//i.test(mime) ? 'video' : /^audio\//i.test(mime) ? 'audio' : '';
+          if (TRIM_ON && /^video\/webm\b/i.test(mime) && /vp0?9\b/i.test(mime) && sb.addEventListener) {
+            var s = sb.__n1s = { ms: this };
+            reset(sb, s);
+            sb.addEventListener('update', onUpdate, false);
+            sb.addEventListener('error', onFailure, false);
+            sb.addEventListener('abort', onFailure, false);
+            sb.addEventListener('updateend', onEnd, false);
+          }
+        } catch (ignore) { if (sb.__n1s) sb.__n1s.stop = true; }
+        return sb;
       };
     }
-    MS.prototype.addSourceBuffer = function (mime) {
-      var sb = oAdd.apply(this, arguments);
-      try {
-        sb.__n1ms = this;
-        sb.__n1vid = /^video\//i.test(String(mime || ''));
-        if (TRIM_ON) nAEL.call(sb, 'updateend', onTrimEnd, false);   // vor dem Player registriert
-      } catch (e) {}
-      return sb;
-    };
     SB.prototype.appendBuffer = function (data) {
-      if (TRIM_ON && this.__n1vid) { try { noteSegment(this, data); } catch (e) {} }
-      if (TRIM_ON && this.__n1vid && !this.updating && !this.__n1busy) {
-        var cut = trimRange(this), copy = cut && copyData(data);
-        if (copy) {
-          this.__n1busy = true; this.__n1pend = copy;
-          try {
-            oRemove.call(this, cut[0], cut[1]);
-            stats.trim++; stats.trimAt = Date.now(); stats.trimLast = (cut[1] - cut[0]).toFixed(0) + ' s um ' + clock(stats.trimAt);
-            return;
-          } catch (e) { this.__n1busy = false; this.__n1pend = null; }
-        }
+      var s = this.__n1s, p = null;
+      if (s && !s.stop && !this.updating) {
+        try {
+          if (s.generation !== generation || s.offset !== this.timestampOffset) reset(this, s);
+          var range = this.buffered, key = segmentKey(this, data);
+          if (key === -2) reset(this, s);
+          else if (range.length <= 1 && data && data.byteLength > 0) {
+            p = { key: key, bytes: data.byteLength, end: range.length ? range.end(0) : 0 };
+          }
+        } catch (ignore) { s.stop = true; }
       }
-      try { return oAppend.apply(this, arguments); }
-      catch (e) { if (isQuota(e)) noteQuota(); throw e; }
+      var result;
+      try { result = oAppend.apply(this, arguments); }
+      catch (e) {
+        if (e && (e.name === 'QuotaExceededError' || e.code === 22)) noteQuota(this);
+        throw e;
+      }
+      if (s && p) s.pending = p;
+      return result;
     };
   })();
   hookProp(w.HTMLIFrameElement, 'src', mapAsset);
@@ -957,7 +1087,7 @@
         value = m;
       } else if (t === 'SCRIPT' || t === 'IFRAME') {
         value = mapUrl(value, false);
-        if (t === 'SCRIPT' && n === 'src' && BUF_BYTES && scriptSrcSet && PLAYER_JS.test(value)) { loadPatchedPlayer(this, value, scriptSrcSet); return; }
+        if (t === 'SCRIPT' && n === 'src' && LOAD_PLAYER && scriptSrcSet && PLAYER_JS.test(value)) { loadPatchedPlayer(this, value, scriptSrcSet); return; }
       }
     }
     return oSetAttr.call(this, name, value);
