@@ -28,10 +28,6 @@
   <div id="probe"></div>
 </div>
 <script>
-/* N1TR0 YouTube lite Standalone v0.5 (Relay, schneller Start) - Starter (ES5, VIDAA U4)
- * Holt youtube.com/tv DIREKT vom TV (nur als installierte App erlaubt),
- * baut Bootstrap + Werbeblocker + HistoryBridge ein und startet die echte YouTube-TV-Oberflaeche.
- */
 (function () {
   'use strict';
   var VERSION = '0.6';
@@ -41,7 +37,6 @@
   var debug = /[?&]debug=1(&|$)/.test(search);
   var perf = /[?&]n1trodebug=1(&|$)/.test(search);
   var uiMode = ((/[?&]mode=(full|memory|animation)(&|$)/.exec(search) || [])[1]) || 'animation';
-  // Aktuelle Version frisch abfragen (umgeht den Zwischenspeicher fuer Updates)
   var liveVersion = null, versionWaiters = [];
   (function () {
     var done = false;
@@ -62,15 +57,12 @@
   function withVersion(cb) { if (liveVersion) cb(); else versionWaiters.push(cb); }
   var base = window.location.href.replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
   var tries = 0;
-
   function setStatus(text, isErr) {
     statusEl.className = isErr ? 'err' : '';
     statusEl.innerHTML = text;
   }
-
   var strategy = {}, strategyName = '-';
   function patchHtml(html) {
-    // Relative YouTube-Pfade (/s/..., /youtubei/...) auf youtube.com umbiegen
     html = html.replace(/(\s(?:src|href|action))="\/(?!\/)/g, '$1="' + YT + '/');
     var v = '?v=' + (liveVersion || VERSION);
     var head =
@@ -88,7 +80,6 @@
     else html += tail;
     return html;
   }
-
   function start(html) {
     if (!liveVersion) { withVersion(function () { start(html); }); return; }
     setStatus('YouTube wird gestartet ...');
@@ -99,9 +90,6 @@
       document.close();
     }, 50);
   }
-
-
-  // ---------- Selbsttest: welche Anfrage-Variante akzeptiert YouTube? ----------
   var probeEl = document.getElementById('probe');
   function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
   function errText(status, text) {
@@ -182,7 +170,6 @@
       'x.send(' + JSON.stringify(body) + ');}catch(e){parent.postMessage({n1probe:1,status:0,text:e.message},"*")}<\/script>';
     document.body.appendChild(f);
   }
-
   function fail(reason) {
     tries++;
     if (tries < 4) {
@@ -195,7 +182,6 @@
       'nicht im TV-Browser. Internetverbindung prüfen. OK = erneut versuchen.', true);
     document.onkeydown = function (e) { if (e.keyCode === 13) { tries = 0; document.onkeydown = null; load(); } };
   }
-
   function load() {
     setStatus(tries ? statusEl.innerHTML : 'YouTube wird geladen ...');
     var x = new XMLHttpRequest();
@@ -214,7 +200,6 @@
       fail(e.message);
     }
   }
-
   load();
 })();
 </script>

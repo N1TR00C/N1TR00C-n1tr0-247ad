@@ -1,29 +1,13 @@
-/* N1TR0 YouTube lite Standalone v0.7.44 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
- * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
- *
- * Erkenntnisse vom echten TV (18.12.2026):
- *  - Als installierte VIDAA-App darf XMLHttpRequest fremde Seiten lesen, fetch() NICHT.
- *  - YouTube lehnt Anfragen mit fremder Absenderadresse (Origin) mit 403 ab,
- *    beantwortet aber Anfragen OHNE Absender (Origin: null) normal.
- * Loesung:
- *  - "Relay": ein abgeschottetes, unsichtbares iframe (sandbox, Origin null) schickt
- *    alle YouTube-/Video-Anfragen ab und reicht die Antworten zurueck.
- *  - XMLHttpRequest wird durch eine kompatible Huelle ersetzt (Relay oder normales XHR).
- *  - fetch() wird auf diese Huelle umgebaut; Videos laedt der Player per XHR.
- *  - HistoryBridge (aus v06), Symbol-Schriften, VIDAA-Umgebung wie bisher.
- */
+/* N1TR0 YouTube lite v0.7.45 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
   w.__N1TR0_BOOTED__ = true;
-
   var YT = 'https://www.youtube.com';
   var YT_TV = YT + '/tv';
   var OWN_FILES = /\/(userScript\.js|boot\.js|n1tro_lite_perf\.js|index\.html|icon\.png|thumb\.png|manifest\.json)(\?|#|$)/;
-  // YouTube, Videoserver und Google-Anmeldung laufen ueber das Relay (ohne Absender)
   var RELAY_HOSTS = /^https:\/\/(([a-z0-9-]+\.)*youtube\.com|([a-z0-9-]+\.)*googlevideo\.com|([a-z0-9-]+\.)*googleapis\.com|accounts\.google\.com|([a-z0-9-]+\.)*youtube-nocookie\.com)(:\d+)?\//i;
   var cfg = w.__N1TR0_CFG__ || {};
-  // Einstellungen aus dem Extended-Menue (Bereich "N1TR0"), gespeichert im TV
   var menuCfg = {};
   try { menuCfg = JSON.parse(localStorage.getItem('ytaf-configuration') || '{}') || {}; } catch (e) {}
   var urlMode = (/[?&]mode=(full|memory|animation)(&|$)/.exec(w.location.search || '') || [])[1];
@@ -31,36 +15,21 @@
   var showInfo = !!(cfg.debug || menuCfg.n1troInfoBox);
   var strat = cfg.strategy || {};
   var stats = { apiOk: 0, apiFail: 0, last: '', errors: [], relay: 'startet', relayed: 0, fonts: 0 };
-
-  // Video-Laden per XHR: YouTubes Player nimmt fetch nur, wenn es AbortController gibt.
-  // Per XHR misst er die Geschwindigkeit ueber Fortschrittsmeldungen (vom Relay alle
-  // 250 ms) statt "2 s nichts, dann alles" -> richtige Schaetzung, stabiler Puffer.
-  // Bewusst AbortController (wie v0.7.12, am TV bewaehrt): ohne ihn bricht der Player
-  // auch keine laufenden Video-Anfragen per Zeitlimit ab (jeder Abbruch kostet ueber
-  // das Relay Zeit). ReadableStream zu verstecken (v0.7.13) lief am TV schlechter.
   try { delete w.AbortController; } catch (e) {}
   try { if (w.AbortController) w.AbortController = undefined; } catch (e) {}
   stats.xhrMode = !w.AbortController;
   var hist = { ok: 0, fail: 0 };
-
   var NativeXHR = w.XMLHttpRequest;
   var nOpen = NativeXHR.prototype.open;
   var nSetHeader = NativeXHR.prototype.setRequestHeader;
   var nSend = NativeXHR.prototype.send;
   var nAbort = NativeXHR.prototype.abort;
-
-  // =====================================================================
-  // VIDAA-Umgebung
-  // =====================================================================
   w.__ORIGINAL_USER_AGENT__ = navigator.userAgent || '';
   w.__NUVIO_PLATFORM__ = 'vidaa';
   w.__YOUTUBE_PLATFORM__ = 'vidaa';
   try { d.documentElement.className += ' vidaa-tv'; } catch (e) {}
   var smartTvUA = 'Mozilla/5.0 (Linux; NetCast; U) AppleWebKit/537.31 (KHTML, like Gecko) Chrome/87.0.4280.88 Safari/537.31 SmartTV/10.0';
   try { Object.defineProperty(navigator, 'userAgent', { get: function () { return smartTvUA; }, configurable: true }); } catch (e) {}
-
-  // Kontoauswahl/"Wer schaut"-Bildschirme beim Start ueberspringen (wie im Laptop-Proxy).
-  // Frueh hier, damit YouTube es schon beim Start sieht; respektiert "Bypass Nag Screens" im Menue.
   if (menuCfg.enableAutoLogin !== false) try {
     var recKey = 'yt.leanback.default::recurring_actions';
     var now = Date.now();
@@ -75,8 +44,6 @@
     }
     localStorage.setItem(recKey, JSON.stringify(recObj));
   } catch (e) {}
-  // Darstellungsstufe: Standard = weniger Animationen (fluessiger auf schwachen TVs).
-  // ?mode=memory -> YouTube-Sparmodus (kleinere Vorschaubilder), ?mode=full -> alle Animationen (alt)
   var uiFlag = cfg.uiMode === 'full' ? 'env_forceFullAnimation=1'
     : cfg.uiMode === 'memory' ? 'env_isLimitedMemory=1' : 'env_isLimitedAnimation=1';
   if (!w.location.hash || w.location.hash === '#' || w.location.hash.indexOf('env_forceFullAnimation') !== -1) {
@@ -85,10 +52,6 @@
         '#/?' + uiFlag + '&env_enableWebSpeech=1&env_enableVoice=1');
     } catch (e) {}
   }
-
-  // =====================================================================
-  // URL-Umleitung: relative YouTube-Pfade -> https://www.youtube.com
-  // =====================================================================
   var ORIGIN = w.location.protocol + '//' + w.location.host;
   function mapUrl(raw, isRequest) {
     if (!raw || typeof raw !== 'string') return raw;
@@ -107,17 +70,9 @@
   }
   w.__n1troMapUrl = mapUrl;
   function isApi(url) { return typeof url === 'string' && url.indexOf('/youtubei/') !== -1; }
-
-  // ---------------------------------------------------------------------
-  // YouTube-Lautstaerke-Angleichung (Menue). YouTube senkt laute Videos auf einen
-  // Zielwert ab und gibt diesen Zielwert von Video zu Video weiter (nur nach unten).
-  // Bei Musik: ab dem 2. Lied 1 s laut, dann leiser; nach Spulen wieder laut.
-  // Ausgeschaltet: Lautheitswerte aus der Player-Antwort entfernen -> jedes Video
-  // in Originallautstaerke (Statistik zeigt dann "Normalized 100%").
-  // ---------------------------------------------------------------------
   var LOUD_OFF = menuCfg.n1troLoudness === false;
   var PLAYER_API = /\/youtubei\/v\d+\/(player|get_watch|reel\/reel_item_watch)(\?|$)/;
-  var nParse = JSON.parse;                        // vor dem Menue-Hook gesichert
+  var nParse = JSON.parse;
   var LOUD_KEYS = ['loudnessDb', 'perceptualLoudnessDb', 'trackAbsoluteLoudnessLkfs', 'loudnessTargetLkfs', 'loudnessNormalizationConfig'];
   stats.loud = 0;
   function stripPlayer(o) {
@@ -149,7 +104,7 @@
       return JSON.stringify(o);
     } catch (e) { return text; }
   }
-  function stripLoudnessBuf(buf) {                // fetch-Weg: Antwort kommt als ArrayBuffer
+  function stripLoudnessBuf(buf) {
     if (!w.TextDecoder || !w.TextEncoder || !(buf instanceof ArrayBuffer)) return buf;
     try {
       var t = new TextDecoder('utf-8').decode(new Uint8Array(buf)), t2 = stripLoudness(t);
@@ -159,7 +114,6 @@
     } catch (e) { return buf; }
   }
   w.__n1troStripLoudness = stripLoudness;
-
   function patchBody(url, body) {
     if (typeof body !== 'string' || typeof url !== 'string') return body;
     if (url.indexOf('/youtubei/v1/player') === -1 && url.indexOf('/youtubei/v1/next') === -1) return body;
@@ -175,10 +129,6 @@
       return JSON.stringify(j);
     } catch (e) { return body; }
   }
-
-  // =====================================================================
-  // HistoryBridge (aus v06): Bearer nur im Arbeitsspeicher (10 Min)
-  // =====================================================================
   var HIST_TTL = 10 * 60 * 1000;
   var bearer = null, bearerAt = 0;
   var AUTH_SRC = /^https:\/\/www\.youtube\.com\/youtubei\/v1\/(browse|next|player)(\?|$)/;
@@ -191,11 +141,6 @@
     if (typeof value === 'string' && /^Bearer [^\s]{16,8192}$/i.test(value)) { bearer = value; bearerAt = Date.now(); }
   }
   function currentBearer() { return bearer && Date.now() - bearerAt < HIST_TTL ? bearer : null; }
-
-  // =====================================================================
-  // Relay-iframe (Origin: null)
-  // =====================================================================
-  // Laeuft im Relay-iframe (Origin null). Wird als Text ins iframe geschrieben.
   function relayMain() {
     'use strict';
     var reqs = {};
@@ -233,7 +178,6 @@
   }
   var RELAY_SRC = '<!DOCTYPE html><html><head><meta name="referrer" content="no-referrer"></head><body><script>(' +
     relayMain.toString() + ')();<\/script></body></html>';
-
   var relayFrame = null, relayWin = null, relayReady = false, relayQueue = [], relayPending = {}, relaySeq = 0;
   function relayPost(msg, transfer) {
     if (!relayReady) { relayQueue.push([msg, transfer]); return; }
@@ -276,13 +220,7 @@
   }, false);
   startRelay();
   setTimeout(function () { if (!relayReady) stats.relay = 'NICHT bereit'; }, 8000);
-
-  // =====================================================================
-  // XMLHttpRequest-Huelle (Relay fuer YouTube/Video, sonst normales XHR)
-  // =====================================================================
-  // Video-Lade-Messung (nur Anzeige im Infokasten): googlevideo-Anfragen
   var MEDIA_RE = /googlevideo\.com\/videoplayback/i, mediaLog = [], mediaActive = 0, mediaMaxPar = 0;
-  // Stocker-Diagnose (nur Infokasten): offene Video-Anfragen, Abbrueche, Fehler
   var mediaOpen = [], mStat = { abort: 0, fail: 0, bad: 0, lastBad: '' };
   function mediaStart(fx) {
     fx._media = { t0: Date.now(), th: 0, via: fx._viaFetch ? 'fetch' : 'xhr', m: fx._m || 'GET' };
@@ -337,7 +275,6 @@
   FX.HEADERS_RECEIVED = FX.prototype.HEADERS_RECEIVED = 2;
   FX.LOADING = FX.prototype.LOADING = 3;
   FX.DONE = FX.prototype.DONE = 4;
-
   FX.prototype.addEventListener = function (type, fn) {
     if (!fn) return;
     var a = this._l[type] || (this._l[type] = []);
@@ -411,7 +348,7 @@
     }
     this._body = body;
     this._fire('loadstart');
-    if (showInfo && MEDIA_RE.test(this._u)) mediaStart(this);   // Messung nur fuer den Infokasten
+    if (showInfo && MEDIA_RE.test(this._u)) mediaStart(this);
     var formData = typeof FormData !== 'undefined' && body instanceof FormData;
     if (RELAY_HOSTS.test(this._u) && this._async && !formData) this._sendRelay(body);
     else this._sendNative(body);
@@ -456,7 +393,6 @@
   FX.prototype._head = function (status, st, hd, url) {
     if (this._media && !this._media.th) this._media.th = Date.now();
     if (this._finished || this.readyState >= 2) return;
-    // API-Antworten erst beim Abschluss melden (ermoeglicht unsichtbare Wiederholung)
     if (this._rid && isApi(this._u) && this._retryable !== false && !arguments[4]) return;
     this.status = status; this.statusText = st || ''; this._rh = hd || ''; this.responseURL = url || this._u;
     this.readyState = 2; this._fire('readystatechange');
@@ -470,7 +406,7 @@
     if (this._finished || this._aborted) return;
     if (this._media) mediaEnd(this, r ? (r.byteLength || r.length || 0) : 0, status >= 200 && status < 300, 'HTTP ' + status);
     if (this._rid && status === 403 && isApi(this._u) && !strat.stripKey && /[?&]key=/.test(this._u) && !this._retried) {
-      strat.stripKey = true;           // YouTube will den Key nicht -> ab jetzt immer ohne
+      strat.stripKey = true;
       stats.mode = 'Relay ohne Key (auto)';
       this._retried = true;
       this._sendRelay(this._body);
@@ -498,7 +434,7 @@
     }
     if (histKind(this._u)) {
       if (this._histAdded && (status === 400 || status === 401 || status === 403)) {
-        sendHistory(this._m, this._u, this._body, false);   // einmal ohne Anmeldung wiederholen
+        sendHistory(this._m, this._u, this._body, false);
       } else if (status >= 200 && status < 300) hist.ok++; else hist.fail++;
     }
     var size = (r && r.byteLength) || (typeof r === 'string' ? r.length : 0);
@@ -535,8 +471,6 @@
     this.readyState = 0;
   };
   w.XMLHttpRequest = FX;
-
-  // Verlaufs-Ping selbst senden (fuer Bild-/Beacon-Pings), ueber das Relay
   function sendHistory(method, url, body, withAuth) {
     var x = new FX();
     x.open(method, url, true);
@@ -546,10 +480,6 @@
     if (b) { x._h.push(['Authorization', b]); x._histAdded = true; x._auth = true; }
     try { x.send(body == null ? null : body); } catch (e) { hist.fail++; }
   }
-
-  // =====================================================================
-  // fetch() -> ueber die XHR-Huelle (VIDAA blockiert fetch zu fremden Seiten)
-  // =====================================================================
   var NativeHeaders = w.Headers, NativeResponse = w.Response, NativeRequest = w.Request;
   function headerPairs(h) {
     var out = [];
@@ -626,13 +556,11 @@
       });
     };
   }
-
   if (navigator.sendBeacon) {
     var oBeacon = navigator.sendBeacon.bind(navigator);
     navigator.sendBeacon = function (url, data) {
       var mapped = mapUrl(url, true);
       if (RELAY_HOSTS.test(mapped)) {
-        // YouTube lehnt fremde Absender ab -> ueber das Relay senden
         var x = new FX();
         x.open('POST', mapped, true);
         x.withCredentials = true;
@@ -643,11 +571,6 @@
       return oBeacon(mapped, data);
     };
   }
-
-  // =====================================================================
-  // Bilder/Skripte/Stylesheets: Pfade umbiegen, Verlaufs-Pixel ueber Relay,
-  // Symbol-Schriften selbst laden (sonst Kaestchen)
-  // =====================================================================
   var PIXEL = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
   function imgMap(v) {
     var m = typeof v === 'string' ? mapUrl(v, false) : v;
@@ -664,36 +587,22 @@
     });
   }
   var mapAsset = function (v) { return mapUrl(v, false); };
-
-  // ---------------------------------------------------------------------
-  // 4K-Puffer (Menue "4K-Puffer"): YouTubes Player reserviert fuer alles ueber
-  // 1080p fest 35 MB Video-Vorrat (bei 4K60 ca. 10 s). Auf Wunsch wird genau
-  // diese eine Zahl im Player-Skript beim Laden ersetzt. Klappt etwas nicht
-  // (Zahl nicht eindeutig gefunden, Ladefehler, 15 s Zeitlimit), laedt der
-  // Player unveraendert wie bisher.
-  // ---------------------------------------------------------------------
-  // YouTube gibt vorne zusaetzlich so viel Vorrat, wie hinten mehr als 11 s liegt
-  // (html5_min_readbehind_secs=11); alte Daten raeumt der Browser selbst weg.
-  // 60 MB vorne waren am TV zu viel ("Speicher voll" -> YouTube setzt neu an und
-  // verkleinert danach selbst seinen Puffer um je 20 %). Maximum daher 45 MB.
-  // Stufen: Standard 35 MB (Original), 40 MB, 45 MB. Alte Einstellung "gross" zaehlt als 45.
   var BUF_SEL = menuCfg.n1troBuffer4k;
   var BUF_BYTES = BUF_SEL === 'mb40' ? 41943040
     : (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
-  var PATCH_PLAYER = true;                        // Speicher-voll-Abwarten braucht den Player-Patch immer
+  var PATCH_PLAYER = true;
   stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
   stats.loudP = LOUD_OFF ? 'wartet' : '';
   var lastPatch = { buf: false, loud: false }, loudPatched = false;
   function patchBuf(js) {
     var i = js.indexOf(BUF_OLD);
-    if (i < 1 || js.indexOf(BUF_OLD, i + 1) !== -1) return null;           // genau einmal
+    if (i < 1 || js.indexOf(BUF_OLD, i + 1) !== -1) return null;
     if (js.charAt(i - 1) !== '=' || /\d/.test(js.charAt(i + BUF_OLD.length))) return null;
     if (js.slice(Math.max(0, i - 120), i).indexOf('qualityOrdinal>1080') === -1) return null;
     return js.slice(0, i) + BUF_BYTES + js.slice(i + BUF_OLD.length);
   }
-  // Lautheits-Angleichung: Verstaerkung = min(1, 10^(dB/20)) -> immer 1 (100 %)
   var LOUD_ANCHOR = '"agc",{stnorm:';
   var LOUD_GAIN = 'Math.min(1,Math.pow(10,';
   function patchLoud(js) {
@@ -705,19 +614,12 @@
     if (parts.length < 2 || parts.length > 3) return null;
     return js.slice(0, f) + parts.join('Math.min(1,1||Math.pow(10,') + js.slice(a);
   }
-  // Speicher voll: YouTube versucht es 1x neu, springt dann zur aktuellen Stelle und
-  // sperrt beim 3. Mal die Qualitaet (alle Formate <= 480p fuer 2, 4, 8 ... Minuten) und
-  // laedt neu. Mit 47,5 MB Videospeicher passiert das beim TV staendig.
-  // Neu: bis zu 20 s einfach abwarten - der TV gibt Platz frei, sobald das Video am
-  // naechsten Keyframe vorbei ist. Erst danach greift YouTubes eigene Behandlung.
   var QUOTA_RE = /function ([\w$]+)\(a\)\{(return a\.([\w$]+)\?a\.([\w$]+)\?!0:\(a\.\4=!0,a\.N\.seekTo\(a\.getCurrentTime\(\),\{[\w$]+:"quotaExceeded"[^}]*\}\),!1\):\(a\.\3=!0,!1\))\}/g;
   function patchQuota(js) {
     var m = js.match(QUOTA_RE);
-    if (!m || m.length !== 1) return null;                                 // genau einmal
+    if (!m || m.length !== 1) return null;
     return js.replace(QUOTA_RE, 'function $1(a){if(window.__n1Q&&window.__n1Q())return!1;$2}');
   }
-  // Abwarten hilft nur, wenn das Video weiterlaeuft (oder pausiert Vorrat hat).
-  // Steht es ohne Vorrat (z.B. Start eines neuen Videos), nach 3 s YouTube machen lassen.
   var qFirst = 0, qLast = 0, qMoveT = -1, qMoveAt = 0, qEnd = false;
   stats.qEp = 0; stats.qGive = 0; stats.qStuck = 0;
   function n1MainVideo() {
@@ -727,138 +629,16 @@
   }
   w.__n1Q = function () {
     var now = Date.now(), v = n1MainVideo(), t = v ? v.currentTime : -1;
-    if (!qFirst || now - qLast > 3000) { qFirst = now; qMoveT = t; qMoveAt = now; qEnd = false; stats.qEp++; }   // neuer Speicher-voll-Fall
+    if (!qFirst || now - qLast > 3000) { qFirst = now; qMoveT = t; qMoveAt = now; qEnd = false; stats.qEp++; }
     qLast = now;
     w.__n1Q.lastFull = now;
-    if (t !== qMoveT) { qMoveT = t; qMoveAt = now; }                   // Video laeuft weiter -> Platz wird frei
-    else if (v && v.paused && aheadOf(v) >= 1) qMoveAt = now;          // pausiert mit Vorrat: Warten schadet nicht
-    if (now - qMoveAt >= 3000) { if (!qEnd) { qEnd = true; stats.qStuck++; } return false; }   // steht: YouTube-Original
-    if (now - qFirst < 20000) return true;                              // abwarten, gleich nochmal
+    if (t !== qMoveT) { qMoveT = t; qMoveAt = now; }
+    else if (v && v.paused && aheadOf(v) >= 1) qMoveAt = now;
+    if (now - qMoveAt >= 3000) { if (!qEnd) { qEnd = true; stats.qStuck++; } return false; }
+    if (now - qFirst < 20000) return true;
     if (!qEnd) { qEnd = true; stats.qGive++; }
-    return false;                                                       // > 20 s: YouTube-Original
+    return false;
   };
-  // Nur die Groesse fuer YouTubes automatische Auswahl und SABR aendern.
-  // Keine CSS- oder DPR-Aenderung, keine feste Qualitaet, keine Schreibzugriffe
-  // auf yt-player-quality. Beide Stellen muessen zum bekannten Player passen.
-  function uniquePart(js,part) {
-    var i=js.indexOf(part);
-    return i>=0 && js.indexOf(part,i+part.length)<0 ? i : -1;
-  }
-  function patchAutoSize(js) {
-    var start='function HYa(a){var b={},c=a.N,d=a.la,e=a.Mb,f=c.getVideoData(),g=jN(0),k=c.getVisibilityState();';
-    var video='A=f.be()||VUa(f),G=A?v:x,L=A?x:v,H=c.VI(),N=H.width,V=H.height;b.QN=Math.max(N,G);b.PN=Math.max(V,L);';
-    var local='var c=this.VI(!!a.j.j);zS(a.videoData)||kT(a.videoData);a=a.j.videoInfos;';
-    var i=uniquePart(js,start), j=uniquePart(js,video), k=uniquePart(js,local);
-    if (i<0 || j<=i || j-i>1800 || k<=j || js.indexOf('n1AutoSize')>=0 ||
-        js.slice(k-170,k).indexOf('R_.prototype.oE=function(a)')<0 ||
-        uniquePart(js,'h.tG=function(a,b,c){this.sy(a);this.videoData.Dg=a;')<0 ||
-        uniquePart(js,'function S_(a){if(a.N.Ql().isInline())return EN;a=HH[jN()];')<0) return null;
-    var helper=
-      "function n1AutoSize(size,player,data,formats,sticky,initial) {\n" +
-      "  try {\n" +
-      "    if (!size || size.width!==1920 || size.height!==1080 || sticky>0 ||\n" +
-      "        !data || !data.Dg || data.Dg.B || data.Dg.j || data.isLivePlayback ||\n" +
-      "        (data.isAd && data.isAd()) || (data.be && data.be()) ||\n" +
-      "        !player || !player.Ql || player.Ql().isInline()) return size;\n" +
-      "    var list=formats && formats.videoInfos, i, v;\n" +
-      "    if (!list || !list.length)\n" +
-      "      return initial && !data.Vt ? {width:3840,height:2160} : size;\n" +
-      "    for (i=0;i<list.length;i++) {\n" +
-      "      v=list[i].video;\n" +
-      "      if (v && v.width>=v.height && (v.qualityOrdinal===2160 || v.qualityOrdinal===1440))\n" +
-      "        return {width:3840,height:2160};\n" +
-      "    }\n" +
-      "  } catch (ignore) {}\n" +
-      "  return size;\n" +
-      "}\n";
-    return js.slice(0,i)+helper+js.slice(i,j)+
-      video.replace('H=c.VI()','H=n1AutoSize(c.VI(),c,f,f.B,g,a.fo&&!A)')+
-      js.slice(j+video.length,k)+
-      local.replace('this.VI(!!a.j.j)','n1AutoSize(this.VI(!!a.j.j),this.N,a.videoData,a.j,jN())')+
-      js.slice(k+local.length);
-  }
-  // Nur bei Auto und ausreichend Reserve in normalen VP9-SDR-Videos bis 30 fps.
-  // Auf einen bereits gepufferten Abschnitt folgt die erste neue SABR-Anfrage.
-  // Bei Problemen die Formatwahl fuer den restlichen Durchlauf wieder abgeben.
-  function patchAutoFormats(js) {
-    var start="h.tN=function(a){var b=v_(this.loader)&&a&&a.jC!==void 0",
-        anchor="JW(W.gd)&&!W.ka?W=[]:(a=Z1a(W),a.length===0&&(a=W.K),W=OZ(W,a));b.XB=W;b.WB=x_(this)",
-        a=uniquePart(js,start), b=uniquePart(js,anchor);
-    if(a<0||b<a+start.length||b-a>12000||js.indexOf("n1AutoFormats")!==-1||
-       uniquePart(js,"function Z1a(a){var b;if((b=a.B)==null?0:b.isLocked())return a.videoInfos;")<0||
-       uniquePart(js,"h.getPreferredQuality=function(){if(this.We){var a=this.We;a=a.videoData.Dg.compose(a.videoData.bH);")<0||
-       uniquePart(js,"function bU(a,b,c){")<0||uniquePart(js,"function NH(a){")<0) return null;
-    var helper="function n1AutoFormats(s,original){\n" +
-      "  var state=s._n1AutoUhd;\n" +
-      "  function release(){if(state) state.off=true;return original;}\n" +
-      "  try {\n" +
-      "    var p=s.N,u=s.Ud,d=s.videoData,l=s.loader,id=d.videoId;\n" +
-      "    if(!id) return original;\n" +
-      "    if(state&&state.id!==id) state=s._n1AutoUhd=null;\n" +
-      "    if(state&&state.off) return original;\n" +
-      "    if(!original||!JW(u.gd)||!u.B||u.B.isLocked()||u.isAudioOnly||\n" +
-      "       (d.Dg&&(d.Dg.B||d.Dg.j))||\n" +
-      "       (u.B.j&&u.B.j<2160)||p.getPreferredQuality()!==\"auto\") return release();\n" +
-      "    var tapped=u.ka&&u.B.reason===\"m\"&&!u.B.j&&!u.B.B&&original.length>1;\n" +
-      "    if((u.ka||original.length)&&!tapped) return release();\n" +
-      "    if(d.isAd()||d.isLivePlayback||d.gb()||d.be()||p.Ql().isInline()||\n" +
-      "       l.yb||l.isSuspended||l.OB||p.getPlaybackRate()!==1) return release();\n" +
-      "    var now=Date.now(),quota=window.__n1Q&&window.__n1Q.lastFull;\n" +
-      "    if(quota&&now-quota<30000) return release();\n" +
-      "    var el=p.Cb();\n" +
-      "    if(el.isPaused()||el.isSeeking()||l.isSeeking()) return release();\n" +
-      "    var cur=d.C&&d.C.video?d.C:u.D&&u.D.info,v=cur&&cur.video;\n" +
-      "    if(!v||cur.Ja!==\"9\"||cur.isEncrypted()||v.isHdr()||!(v.fps>0&&v.fps<=30)) return release();\n" +
-      "    if(!state&&!(v.qualityOrdinal>=480&&v.qualityOrdinal<2160)) return original;\n" +
-      "    var ahead=el.wc();\n" +
-      "    if(!(ahead>=(state?5:10)&&isFinite(ahead))) return release();\n" +
-      "    if(state){\n" +
-      "      var got=u.D&&u.D.info&&u.D.info.video&&u.D.info.video.qualityOrdinal===2160;\n" +
-      "      if(got) state.got=true;\n" +
-      "      if(v.qualityOrdinal===2160) state.arrived=true;\n" +
-      "      else if(state.arrived||now>state.until||(!state.got&&state.requests>=8)||v.qualityOrdinal<state.start) return release();\n" +
-      "    }\n" +
-      "    var speed=bU(s.Mb,false);\n" +
-      "    if(!(speed>0&&isFinite(speed))) return release();\n" +
-      "    var formats=Z1a(u),choice=null,i,f,t;\n" +
-      "    for(i=0;i<formats.length;i++){\n" +
-      "      f=formats[i];t=f.video;\n" +
-      "      if(!t||t.qualityOrdinal!==2160||!(t.width>=t.height)||t.fps!==v.fps||\n" +
-      "         !NH(f)||f.Ja!==cur.Ja||f.containerType!==cur.containerType||t.isHdr()||f.isEncrypted()||!(f.xb>16000)) continue;\n" +
-      "      if(state&&f.id!==state.fid) continue;\n" +
-      "      if(!choice||f.xb<choice.xb) choice=f;\n" +
-      "    }\n" +
-      "    if(!choice||speed<choice.xb*(state?1.12:1.35)) return release();\n" +
-      "    // Bei Bildverlusten keine hoehere Last anfordern.\n" +
-      "    var q=el.getVideoPlaybackQuality&&el.getVideoPlaybackQuality(),total,drops,record=false;\n" +
-      "    if(q&&q.totalVideoFrames>=0&&q.droppedVideoFrames>=0){\n" +
-      "      total=q.totalVideoFrames;drops=q.droppedVideoFrames;\n" +
-      "      if(state&&state.frames>=0&&total>=state.frames&&drops>=state.drops){\n" +
-      "        total-=state.frames;drops-=state.drops;\n" +
-      "      }\n" +
-      "      if(total>=120&&drops>=4&&drops>total*.02) return release();\n" +
-      "      record=!state||total>=120||q.totalVideoFrames<state.frames;\n" +
-      "    }\n" +
-      "    var result=OZ(u,[choice]);\n" +
-      "    if(!result||result.length!==1||!(result[0].itag>0)) return release();\n" +
-      "    if(tapped){\n" +
-      "      for(i=0;i<original.length;i++) if(original[i].itag===result[0].itag&&original[i].xtags===result[0].xtags) break;\n" +
-      "      if(i===original.length) return release();\n" +
-      "    }\n" +
-      "    if(!state) state=s._n1AutoUhd={id:id,fid:choice.id,start:v.qualityOrdinal,requests:0,until:now+1000*Math.min(240,ahead+30)};\n" +
-      "    if(record){state.frames=q.totalVideoFrames;state.drops=q.droppedVideoFrames;}\n" +
-      "    state.requests++;\n" +
-      "    return result;\n" +
-      "  }catch(ignore){return release();}\n" +
-      "}\n";
-    return js.slice(0,a)+helper+js.slice(a,b)+anchor.replace("b.XB=W;","b.XB=n1AutoFormats(this,W);")+js.slice(b+anchor.length);
-  }
-  // ---------------------------------------------------------------------
-  // Auto bis 4K, unabhaengig von den Namen im Player (YouTube benennt bei jedem
-  // Player-Update alles um). Der TV meldet ein 1920x1080-Fenster -> YouTube waehlt bei
-  // "Automatisch" hoechstens 1080p. Wie ein 4K-Fernseher mit doppelter Pixeldichte
-  // melden wir 3840x2160 - nur fuer genau 1920x1080 (Vollbild), kleine Vorschauen bleiben.
-  // ---------------------------------------------------------------------
   w.__n1Vp = function (size) {
     if (size && size.width === 1920 && size.height === 1080) { stats.vpN = (stats.vpN || 0) + 1; return { width: 3840, height: 2160 }; }
     return size;
@@ -873,12 +653,6 @@
     });
     return js.replace(VP_CAP_RE, 'var c=window.__n1Vp?window.__n1Vp(this.$1($2)):this.$1($2);$3');
   }
-  // ---------------------------------------------------------------------
-  // Musik ("Titel" mit Noten-Symbol): Ein YouTube-Experiment spielt solche Lieder nur
-  // als Ton (ohne Video). Dieser Nur-Ton-Weg bleibt auf dem TV haengen ->
-  // "Unknown Audio Playback Warning: buffering timeout". Wir lassen die Lieder wie vorher
-  // als Video mit Cover-Bild laufen. Privat hochgeladene Titel und Podcasts bleiben Ton.
-  // ---------------------------------------------------------------------
   w.__n1Ao = function () { stats.aoN = (stats.aoN || 0) + 1; return false; };
   var AO_FLAGS = ['cast_prefer_audio_only_for_atv_and_uploads', 'kabuki_pangea_prefer_audio_only_for_atv_and_uploads'];
   function patchAudioOnly(js) {
@@ -891,12 +665,6 @@
     }
     return n ? js : null;
   }
-  // ---------------------------------------------------------------------
-  // Sicherheitsnetz Musik: Kabuki bricht ein Lied mit "Unknown Audio Playback
-  // Warning: buffering timeout" ab, wenn es zu lange laedt. Wir geben bis zu
-  // 15 s Nachfrist: laeuft das Lied an, keine Meldung - sonst die normale Meldung.
-  // Kabuki legt die Funktion spaeter an; ein einmaliger Setter faengt sie ab.
-  // ---------------------------------------------------------------------
   (function () {
     var KEY = 'triggerAudioPlaybackWarning';
     function srcOf(v) { return v.currentSrc || v.getAttribute('src') || ''; }
@@ -905,7 +673,7 @@
       return function (reason) {
         var self = this, args = arguments, v = n1MainVideo();
         if (String(reason).indexOf('buffering') < 0 || !v) return orig.apply(self, args);
-        if (busy) return;                                               // Nachfrist laeuft schon
+        if (busy) return;
         var t0 = v.currentTime, src0 = srcOf(v), n = 0;
         busy = true;
         stats.apwN = (stats.apwN || 0) + 1;
@@ -913,7 +681,7 @@
           (w.__n1Q.lastFull && Date.now() - w.__n1Q.lastFull < 30000 ? ', Speicher voll' : '');
         (function check() {
           var v2 = n1MainVideo();
-          if (!v2 || v2 !== v || srcOf(v2) !== src0) { busy = false; return; }   // zurueck/anderes Video
+          if (!v2 || v2 !== v || srcOf(v2) !== src0) { busy = false; return; }
           if (v2.currentTime > t0 + 0.5) { busy = false; stats.apwOk = (stats.apwOk || 0) + 1; return; }
           if (++n >= 15) { busy = false; stats.apwFail = (stats.apwFail || 0) + 1; try { orig.apply(self, args); } catch (e) {} return; }
           setTimeout(check, 1000);
@@ -933,27 +701,13 @@
       });
     } catch (e) {}
   })();
-  // ---------------------------------------------------------------------
-  // Musik nach 4K (seit Player e03ac44d): YouTube nimmt Lieder (ATV) von der
-  // Wiederverwendung des Videospeichers aus - gedacht fuer Nur-Ton. Bei uns laufen
-  // Lieder aber als Video. Folge: der alte 4K-Videospeicher bleibt liegen, das Lied
-  // kommt nicht in Gang -> "buffering timeout", bis ein normales Video ihn freigibt.
-  // Loesung: Lieder, die bei uns als Video laufen, wie normale Videos behandeln.
-  // ---------------------------------------------------------------------
   w.__n1Atv = function () { stats.atvN = (stats.atvN || 0) + 1; return true; };
   var ATV_MSE_RE = /(\.[\w$]+=function\(\)\{return this\.qa\(\)\.j\.ea\([\w$]+\)&&!this\.videoData\.isLivePlayback&&[^{}]{0,200}?&&!\(this\.qa\(\)\.j\.ea\([\w$]+\)&&\()this\.videoData\.musicVideoType==="MUSIC_VIDEO_TYPE_ATV"\|\|/g;
   function patchAtvMse(js) {
     var m = js.match(ATV_MSE_RE);
-    if (!m || m.length !== 1) return null;                                 // genau einmal
+    if (!m || m.length !== 1) return null;
     return js.replace(ATV_MSE_RE, '$1(this.videoData.musicVideoType==="MUSIC_VIDEO_TYPE_ATV"&&!(window.__n1Atv&&window.__n1Atv()))||');
   }
-  // ---------------------------------------------------------------------
-  // Auto-4K-Auswahl (aus 0.7.39), jetzt unabhaengig von YouTubes Umbenennungen:
-  // Alle internen Namen werden beim Laden aus dem Player selbst ermittelt.
-  // Nur bei "Automatisch", VP9 ohne HDR bis 30 Bilder/s, mind. 10 s Vorrat und
-  // genug Leitung (1,35x der 4K-Datenrate). Bei Problemen gibt es die Wahl an YouTube zurueck.
-  // Seit 0.7.44 auch aus 480p/720p heraus (z.B. Lied nach Lied startet bei 720p und bleibt dort).
-  // ---------------------------------------------------------------------
   function n1Names(js) {
     var R = {}, m;
     function one(re, js2) { var a = (js2 || js).match(re); return a; }
@@ -980,44 +734,49 @@
     "function n1AutoFormats(s,original){\n" +
     "  var state=s._n1AutoUhd;\n" +
     "  function release(){if(state) state.off=true;return original;}\n" +
+    "  function dip(){if(state&&!state.low){state.low=true;if(++state.dips>5) state.off=true;}return original;}\n" +
     "  try {\n" +
     "    var p=s.N,u=s.@Ud,d=s.videoData,l=s.loader,id=d.videoId;\n" +
     "    if(!id) return original;\n" +
     "    if(state&&state.id!==id) state=s._n1AutoUhd=null;\n" +
     "    if(state&&state.off) return original;\n" +
     "    if(!original||!@JW(u.gd)||!u.B||u.B.isLocked()||u.isAudioOnly||(d.@Dg&&(d.@Dg.B||d.@Dg.j))||\n" +
-    "       (u.B.j&&u.B.j<2160)||p.getPreferredQuality()!==\"auto\") return release();\n" +
+    "       p.getPreferredQuality()!==\"auto\") return original;\n" +
     "    var tapped=u.ka&&u.B.reason===\"m\"&&!u.B.j&&!u.B.B&&original.length>1;\n" +
-    "    if((u.ka||original.length)&&!tapped) return release();\n" +
+    "    if((u.ka||original.length)&&!tapped) return original;\n" +
     "    if(d.isAd()||d.isLivePlayback||d.@gb()||d.@be()||p.@Ql().isInline()||\n" +
-    "       l.@yb||l.isSuspended||l.@OB||p.getPlaybackRate()!==1) return release();\n" +
+    "       l.@yb||l.isSuspended||l.@OB||p.getPlaybackRate()!==1) return original;\n" +
     "    var now=Date.now(),quota=window.__n1Q&&window.__n1Q.lastFull;\n" +
-    "    if(quota&&now-quota<30000) return release();\n" +
+    "    if(quota&&now-quota<30000) return dip();\n" +
     "    var el=p.@Cb();\n" +
-    "    if(el.isPaused()||el.isSeeking()||l.isSeeking()) return release();\n" +
+    "    if((el.isPaused()&&!state)||el.isSeeking()||l.isSeeking()) return original;\n" +
     "    var cur=d.C&&d.C.video?d.C:u.D&&u.D.info,v=cur&&cur.video;\n" +
-    "    if(!v||cur.@Ja!==\"9\"||cur.isEncrypted()||v.isHdr()||!(v.fps>0&&v.fps<=30)) return release();\n" +
-    "    if(!state&&!(v.qualityOrdinal>=480&&v.qualityOrdinal<2160)) return original;\n" +
+    "    if(!v||cur.@Ja!==\"9\"||cur.isEncrypted()||v.isHdr()||!(v.fps>0&&v.fps<=30)) return original;\n" +
+    "    var max=Math.min(2160,u.B.j||2160);\n" +
+    "    if(!state&&!(v.qualityOrdinal<max)) return original;\n" +
     "    var ahead=el.@wc();\n" +
-    "    if(!(ahead>=(state?5:10)&&isFinite(ahead))) return release();\n" +
+    "    if(!(ahead>=(state&&!state.low?5:10)&&isFinite(ahead))){if(state) state.low=true;return original;}\n" +
     "    if(state){\n" +
-    "      var got=u.D&&u.D.info&&u.D.info.video&&u.D.info.video.qualityOrdinal===2160;\n" +
-    "      if(got) state.got=true;\n" +
-    "      if(v.qualityOrdinal===2160) state.arrived=true;\n" +
-    "      else if(state.arrived||now>state.until||(!state.got&&state.requests>=8)||v.qualityOrdinal<state.start) return release();\n" +
+    "      var got=u.D&&u.D.info&&u.D.info.video&&u.D.info.video.qualityOrdinal===state.q;\n" +
+    "      if(got) state.requests=0;\n" +
+    "      else if(state.requests>=8) return release();\n" +
     "    }\n" +
     "    var speed=@bU(s.@Mb,false);\n" +
-    "    if(!(speed>0&&isFinite(speed))) return release();\n" +
-    "    var formats=@Z1a(u),choice=null,i,f,t;\n" +
+    "    if(!(speed>0&&isFinite(speed))) return original;\n" +
+    "    var formats=@Z1a(u),choice=null,best=null,i,f,t,b;\n" +
     "    for(i=0;i<formats.length;i++){\n" +
     "      f=formats[i];t=f.video;\n" +
-    "      if(!t||t.qualityOrdinal!==2160||!(t.width>=t.height)||t.fps!==v.fps||\n" +
+    "      if(!t||!(t.qualityOrdinal>=1080&&t.qualityOrdinal<=max)||!(t.width>=t.height)||t.fps!==v.fps||\n" +
     "         !@NH(f)||f.@Ja!==cur.@Ja||f.containerType!==cur.containerType||t.isHdr()||f.isEncrypted()||!(f.@xb>16000)) continue;\n" +
-    "      if(state&&f.id!==state.fid) continue;\n" +
-    "      if(!choice||f.@xb<choice.@xb) choice=f;\n" +
+    "      b=best&&best.video.qualityOrdinal;\n" +
+    "      if(!best||t.qualityOrdinal>b||(t.qualityOrdinal===b&&f.@xb<best.@xb)) best=f;\n" +
+    "      if(speed<f.@xb*(state&&!state.low&&f.id===state.fid?1.12:1.35)) continue;\n" +
+    "      b=choice&&choice.video.qualityOrdinal;\n" +
+    "      if(!choice||t.qualityOrdinal>b||(t.qualityOrdinal===b&&f.@xb<choice.@xb)) choice=f;\n" +
     "    }\n" +
-    "    window.__n1AF&&window.__n1AF(speed,choice&&choice.@xb);\n" +
-    "    if(!choice||speed<choice.@xb*(state?1.12:1.35)) return release();\n" +
+    "    if(!best) return original;\n" +
+    "    window.__n1AF&&window.__n1AF(speed,best.@xb,best.video.qualityOrdinal);\n" +
+    "    if(!choice) return dip();\n" +
     "    var q=el.getVideoPlaybackQuality&&el.getVideoPlaybackQuality(),total,drops,record=false;\n" +
     "    if(q&&q.totalVideoFrames>=0&&q.droppedVideoFrames>=0){\n" +
     "      total=q.totalVideoFrames;drops=q.droppedVideoFrames;\n" +
@@ -1031,23 +790,24 @@
     "      for(i=0;i<original.length;i++) if(original[i].itag===result[0].itag&&original[i].xtags===result[0].xtags) break;\n" +
     "      if(i===original.length) return release();\n" +
     "    }\n" +
-    "    if(!state) state=s._n1AutoUhd={id:id,fid:choice.id,start:v.qualityOrdinal,requests:0,until:now+1000*Math.min(240,ahead+30)};\n" +
+    "    if(!state) state=s._n1AutoUhd={id:id,fid:choice.id,requests:0,dips:0};\n" +
+    "    if(state.fid!==choice.id){state.fid=choice.id;state.requests=0;}\n" +
+    "    state.q=choice.video.qualityOrdinal;\n" +
     "    if(record){state.frames=q.totalVideoFrames;state.drops=q.droppedVideoFrames;}\n" +
-    "    state.requests++;\n" +
-    "    window.__n1AF4&&window.__n1AF4();\n" +
+    "    state.low=false;state.requests++;\n" +
+    "    window.__n1AF4&&window.__n1AF4(state.q);\n" +
     "    return result;\n" +
     "  }catch(ignore){return release();}\n" +
     "}\n";
-  w.__n1AF = function (speed, rate) { stats.afSpeed = speed; stats.afRate = rate || 0; };
-  w.__n1AF4 = function () { stats.af4 = (stats.af4 || 0) + 1; };
-  function patchAutoFormats2(js) {
+  w.__n1AF = function (speed, rate, q) { stats.afSpeed = speed; stats.afRate = rate; stats.afBest = q; };
+  w.__n1AF4 = function (q) { stats.af4 = (stats.af4 || 0) + 1; stats.afQ = q; };
+  function patchAutoFormats(js) {
     if (js.indexOf('n1AutoFormats') >= 0) return null;
     var R = n1Names(js);
     if (!R) return null;
     var helper = AF_TPL.replace(/@([A-Za-z0-9]+)/g, function (all, k) { return R[k] || all; });
     if (/@[A-Za-z]/.test(helper.replace(/"[^"]*"/g, ''))) return null;
     var at = js.indexOf(R.anchor);
-    // Helfer vor die Anweisung setzen, in der der Anker steht (gleicher Gueltigkeitsbereich)
     var re = /h\.[\w$]+=function\(a\)\{var b=[\w$]+\(this\.loader\)&&a&&a\.[\w$]+!==void 0/g, mm, stmt = -1;
     while ((mm = re.exec(js)) && mm.index < at) stmt = mm.index;
     if (stmt < 0 || at - stmt > 20000) return null;
@@ -1058,7 +818,7 @@
   var PERF_OLD = '.L("html5_disable_performance_downgrade")';
   function patchPerf(js) {
     var i = js.indexOf(PERF_OLD);
-    if (i < 0 || js.indexOf(PERF_OLD, i + 1) !== -1) return null;           // genau einmal
+    if (i < 0 || js.indexOf(PERF_OLD, i + 1) !== -1) return null;
     return js.slice(0, i) + PERF_OLD + '||!0' + js.slice(i + PERF_OLD.length);
   }
   function patchPlayerJs(js) {
@@ -1069,13 +829,11 @@
     if (BUF_BYTES && (r = patchBuf(out))) { out = r; lastPatch.buf = true; }
     if (LOUD_OFF && (r = patchLoud(out))) { out = r; lastPatch.loud = true; }
     if ((r = patchQuota(out))) { out = r; lastPatch.quota = true; }
-    if ((r = patchAutoSize(out))) { out = r; lastPatch.autoSize = true; }
-    else if ((r = patchViewport(out))) { out = r; lastPatch.autoSize = true; lastPatch.viewport = true; }
+    if ((r = patchViewport(out))) { out = r; lastPatch.autoSize = true; }
     if ((r = patchAudioOnly(out))) { out = r; lastPatch.audioOnly = true; }
     if (lastPatch.audioOnly && (r = patchAtvMse(out))) { out = r; lastPatch.atvMse = true; }
     stats.aoP = lastPatch.audioOnly ? 'als Video' + (lastPatch.atvMse ? ' (Speicher wie Video)' : '') : 'Stelle nicht gefunden';
     if (lastPatch.autoSize && lastPatch.quota && (r = patchAutoFormats(out))) { out = r; lastPatch.autoFormats = true; }
-    else if (lastPatch.autoSize && lastPatch.quota && (r = patchAutoFormats2(out))) { out = r; lastPatch.autoFormats = true; }
     stats.autoP = lastPatch.autoSize ? (lastPatch.autoFormats ? 'bis 4K' : 'Fenster 4K') : 'Stelle nicht gefunden';
     stats.quotaP = lastPatch.quota ? 'abwarten' : 'Stelle nicht gefunden';
     return (lastPatch.buf || lastPatch.loud || lastPatch.quota || lastPatch.perf || lastPatch.autoSize || lastPatch.audioOnly) ? out : null;
@@ -1133,9 +891,6 @@
     });
   })();
   hookProp(w.HTMLImageElement, 'src', imgMap);
-
-  // Rueckfall, falls der Player nicht angepasst werden konnte: Absenkung (Lautstaerke
-  // unter 100 %) am Video selbst sperren. Stumm (0) bleibt erlaubt.
   if (LOUD_OFF && w.HTMLMediaElement) {
     (function () {
       var P = w.HTMLMediaElement.prototype, vd = Object.getOwnPropertyDescriptor(P, 'volume');
@@ -1149,11 +904,6 @@
       });
     })();
   }
-
-  // ---------------------------------------------------------------------
-  // "Speicher voll" (nur mit Infokasten): TV lehnt neue Videodaten ab.
-  // Ohne Infokasten wird hier nichts veraendert.
-  // ---------------------------------------------------------------------
   stats.quota = 0; stats.quotaAt = '';
   if (showInfo && w.SourceBuffer && w.SourceBuffer.prototype && typeof w.SourceBuffer.prototype.appendBuffer === 'function') {
     (function () {
@@ -1167,13 +917,6 @@
       };
     })();
   }
-  // ---------------------------------------------------------------------
-  // Leistungs-Sperre: Stockt ein Video 4x innerhalb einer Minute, merkt sich YouTube
-  // "dieses Geraet schafft die Qualitaet nicht" 30 Tage lang und begrenzt "Automatisch"
-  // (z. B. auf 1080p). Auf diesem TV kommt das Stocken vom kleinen Videospeicher, nicht
-  // von zu wenig Leistung. Darum: gemerkte Sperre beim Start loeschen und (Player-Patch)
-  // keine neue mehr anlegen. Manuelle Qualitaetswahl war davon nie betroffen.
-  // ---------------------------------------------------------------------
   stats.perfCap = 'keine';
   (function () {
     var found = [];
@@ -1195,7 +938,6 @@
     if (found.length) stats.perfCap = found.join(',') + ' geloescht';
   })();
   hookProp(w.HTMLIFrameElement, 'src', mapAsset);
-
   var fontCache = {};
   var FONT_RE = /url\((['"]?)(https:\/\/[^)'"]+\.(?:ttf|woff2?|otf))(\?[^)'"]*)?\1\)/g;
   var EAGER_FONT = /YouTubeIcons|YTSans|Roboto-(Regular|Medium|Bold)-/;
@@ -1208,7 +950,6 @@
     try { nSend.call(x); } catch (e) { cb(null); }
   }
   function getCss(url, cb) {
-    // YouTube-CSS ueber das Relay (www.youtube.com), Rest direkt
     if (RELAY_HOSTS.test(url)) {
       var x = new FX();
       x.open('GET', url, true);
@@ -1263,7 +1004,6 @@
   })();
   var oSetAttr = Element.prototype.setAttribute;
   Element.prototype.setAttribute = function (name, value) {
-    // Schnellweg: nur 3-4 Zeichen lange Namen koennen src/href sein
     var n = (typeof value === 'string' && typeof name === 'string' && (name.length === 3 || name.length === 4)) ? name.toLowerCase() : '';
     if (n === 'src' || n === 'href') {
       var t = this.tagName;
@@ -1279,15 +1019,11 @@
     }
     return oSetAttr.call(this, name, value);
   };
-
-  // =====================================================================
-  // Diagnose-Kasten (30 s, mit ?debug=1 dauerhaft)
-  // =====================================================================
   function onErr(e) {
     if (stats.errors.length >= 3) return;
     var t = e && e.target;
-    if (t && t !== w && t.tagName && /doubleclick\.net|googlesyndication|googleadservices|\/pagead\//.test(String(t.src || t.href || ''))) return; // Werbung, absichtlich blockiert
-    if (t && t.tagName === 'VIDEO') return; // eigene Zeile "Video-Fehler"
+    if (t && t !== w && t.tagName && /doubleclick\.net|googlesyndication|googleadservices|\/pagead\//.test(String(t.src || t.href || ''))) return;
+    if (t && t.tagName === 'VIDEO') return;
     if (t && t !== w && t.tagName) {
       stats.errors.push('Laden fehlgeschlagen: ' + t.tagName + ' ' + String(t.src || t.href || '').replace(/^https?:\/\//, '').slice(0, 60));
     } else {
@@ -1295,13 +1031,6 @@
     }
   }
   if (showInfo) w.addEventListener('error', onErr, true);
-
-  // ---------------------------------------------------------------------
-  // Stocker-Diagnose (nur mit Infokasten): Was war los, als das Bild stand?
-  //  - Stocker = Video wartet auf Daten (nicht direkt nach Vorspulen/Skip)
-  //  - Momentaufnahme: offene Video-Anfragen (wie lange schon), Vorrat, JS-Speicher
-  //  - Video-Fehler, "Speicher voll" (Anhaengen abgelehnt), Neu-Laden des Videos
-  // ---------------------------------------------------------------------
   var vd = { stall: 0, lastSeek: 0, snap: '', stallAt: 0, err: '', loads: 0, freeze: 0, fsnap: '' };
   stats.slow = 0;
   function hms(t) {
@@ -1348,7 +1077,6 @@
       vd.err = hms(Date.now()) + ' Code ' + er.code + (er.message ? ' ' + String(er.message).slice(0, 70) : '');
     }, true);
     d.addEventListener('loadstart', function (e) { if (isVid(e)) vd.loads++; }, true);
-    // Standbild: Video soll laufen, Zeit bleibt aber stehen (auch ohne 'waiting')
     var fzT = -1, fzSince = 0, fzOn = false;
     setInterval(function () {
       var vids = d.getElementsByTagName('video'), v = null;
@@ -1391,24 +1119,14 @@
     }
     if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
-      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Auto: ' + (stats.autoP || 'wartet') + (stats.af4 ? ' 4K-Wahl ' + stats.af4 + 'x' : '') + (stats.afSpeed ? ' (Leitung ' + (stats.afSpeed * 8 / 1e6).toFixed(0) + ' / 4K braucht ' + (stats.afRate * 8 * 1.35 / 1e6).toFixed(0) + ' Mbit/s)' : '') + ', Musik: ' + (stats.aoP || 'wartet') + (stats.aoN ? ' ' + stats.aoN + 'x' : '') + ', Leistungssperre ' + (stats.perfP || 'wartet') + ' (' + stats.perfCap + ') | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
+      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Auto: ' + (stats.autoP || 'wartet') + (stats.af4 ? ' Wahl ' + stats.af4 + 'x ' + stats.afQ + 'p' : '') + (stats.afSpeed ? ' (Leitung ' + (stats.afSpeed * 8 / 1e6).toFixed(0) + ' / ' + stats.afBest + 'p braucht ' + (stats.afRate * 8 * 1.35 / 1e6).toFixed(0) + ' Mbit/s)' : '') + ', Musik: ' + (stats.aoP || 'wartet') + (stats.aoN ? ' ' + stats.aoN + 'x' : '') + ', Leistungssperre ' + (stats.perfP || 'wartet') + ' (' + stats.perfCap + ') | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
       '\nVideo (' + (stats.xhrMode ? 'XHR-Modus' : 'fetch-Modus') + '): ' + mediaInfo() + stallInfo() +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
-  // Infokasten nur im Test-Modus (App-Adresse mit ?debug=1), im normalen Betrieb unsichtbar
   if (showInfo) boxTimer = w.setInterval(showBox, 2000);
-
-  // =====================================================================
-  // Punkte-Fix fuer "New Liquid Glass UI": YouTube setzt die Trennpunkte als
-  // CSS-Punkt (span.QFqCxd::before "•") MIT schwarzem Hintergrund. Liquid Glass
-  // macht nur die Text-Hintergruende durchsichtig -> Kaestchen hinter dem Punkt.
-  // Fest: .QFqCxd:before. Falls YouTube den Namen aendert, lernt die App neue
-  // Punkt-Elemente selbst (nur bei Liquid Glass, nach Tastendruck, max. 30x pro
-  // Start, jedes Element nur einmal geprueft) und merkt sie sich.
-  // =====================================================================
   try { localStorage.removeItem('n1tro-dotfix-v1'); } catch (e) {}
   var DOT_KEY = 'n1tro-dotbg-v1', DOT_FIXED = ['.QFqCxd:before'];
   var dotSel = [];
@@ -1463,17 +1181,8 @@
   w.addEventListener('keydown', function () {
     if (dotScans < 30 && d.documentElement.className.indexOf('ytaf-remove-borders') !== -1) setTimeout(scanDots, 500);
   }, true);
-
-  // =====================================================================
-  // Glas-Ergaenzung fuer "New Liquid Glass UI": Das Extended-Menue macht nur
-  // .ltewod-Buttons glaesern. YouTube nutzt fuer Player-Buttons (Beschreibung,
-  // Abonnieren, Vor/Zurueck) dieselbe Button-Familie mit anderen Namen.
-  // Fokus (.BZ345e, weiss) bleibt unveraendert. Menue-Listen (.iM3bAd) nicht.
-  // =====================================================================
   var GLASS_BTN = ['.JNVg0c', '.WqNcAe', '.sWjjxf'];
   (function () {
-    // .UMztjd.CgA6bd/.MYPwTc = nicht fokussiert (Fokus wechselt die Klasse);
-    // [class="tkZjRe"] = nur ohne Zusatzklasse, also nie im Fokus-Zustand
     var extra = ['.UMztjd.CgA6bd', '.UMztjd.MYPwTc', '[class="tkZjRe"]'];
     var css = GLASS_BTN.map(function (c) { return 'html.ytaf-remove-borders ' + c + ':not(.BZ345e):not(.BPRblb)'; })
       .concat(extra.map(function (c) { return 'html.ytaf-remove-borders ' + c; })).join(',\n') +
@@ -1485,7 +1194,6 @@
     st.textContent = css;
     (d.head || d.documentElement).appendChild(st);
   })();
-  // Diagnose (nur mit Infokasten): Buttons, die noch undurchsichtig grau (#373737) sind
   function grayButtons() {
     var all = d.body ? d.body.getElementsByTagName('*') : [], out = [];
     for (var i = 0; i < all.length && i < 4000 && out.length < 5; i++) {
