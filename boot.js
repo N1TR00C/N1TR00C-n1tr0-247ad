@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.41 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.42 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -879,6 +879,111 @@
     }
     return n ? js : null;
   }
+  // ---------------------------------------------------------------------
+  // Auto-4K-Auswahl (aus 0.7.39), jetzt unabhaengig von YouTubes Umbenennungen:
+  // Alle internen Namen werden beim Laden aus dem Player selbst ermittelt.
+  // Nur bei "Automatisch", VP9 ohne HDR bis 30 Bilder/s, mind. 10 s Vorrat und
+  // genug Leitung (1,35x der 4K-Datenrate). Bei Problemen gibt es die Wahl an YouTube zurueck.
+  // ---------------------------------------------------------------------
+  function n1Names(js) {
+    var R = {}, m;
+    function one(re, js2) { var a = (js2 || js).match(re); return a; }
+    if (!(m = one(/([\w$]+)\(([\w$]+)\.gd\)&&!\2\.ka\?\2=\[\]:\(a=([\w$]+)\(\2\),a\.length===0&&\(a=\2\.K\),\2=([\w$]+)\(\2,a\)\);b\.([\w$]+)=\2;/))) return null;
+    R.JW = m[1]; R.X = m[2]; R.Z1a = m[3]; R.OZ = m[4]; R.field = m[5]; R.anchor = m[0];
+    var at = js.indexOf(m[0]), before = js.slice(Math.max(0, at - 400), at);
+    var u = before.match(new RegExp('\\b' + R.X.replace(/\$/g, '\\$') + '=this\\.([\\w$]+);[^;]*$'));
+    if (!u) return null; R.Ud = u[1];
+    if (!(m = one(/var b=\{\},c=a\.N,d=a\.la,e=a\.([\w$]+),f=c\.getVideoData\(\)/))) return null; R.Mb = m[1];
+    if (!(m = one(/b\.[\w$]+=([\w$]+)\(e,!t\)\}var v=/))) return null; R.bU = m[1];
+    if (!(m = one(/function ([\w$]+)\(a\)\{return a\.([\w$]+)==="9"\|\|a\.\2==="\("\|\|a\.\2==="9h"\|\|a\.\2==="\(h"\}/))) return null; R.NH = m[1]; R.Ja = m[2];
+    if (!(m = one(/a\.N\.([\w$]+)\(\)\.isInline\(\)/))) return null; R.Ql = m[1];
+    if (!(m = one(/getVideoLoadedFraction=function\(\)\{if\([\w$]+\(this\.getVideoData\(\)\)\)return 1;var a=this\.N\.([\w$]+)\(\);/))) return null; R.Cb = m[1];
+    if (!(m = one(/this\.[\w$]+\(a\);this\.videoData\.([\w$]+)=a;if\(this\.[\w$]+&&b\)\{b=this\./))) return null; R.Dg = m[1];
+    if (!(m = one(/if\(!([\w$]+)\.([\w$]+)\(\)\)\{var ([\w$]+)=\1\.videoId;/))) return null; R.gb = m[2];
+    if (!(m = one(/A=f\.([\w$]+)\(\)\|\|[\w$]+\(f\),/))) return null; R.be = m[1];
+    if (!(m = one(/this\.N=a;this\.schedule=b;this\.policy=c;this\.[\w$]+=d;this\.[\w$]+=l;this\.[\w$]+=m;this\.([\w$]+)=this\.za=null;/))) return null; R.yb = m[1];
+    if (!(m = one(/function [\w$]+\(a\)\{(?:if\(window\.__n1Q&&window\.__n1Q\(\)\)return!1;)?return a\.([\w$]+)\?a\.[\w$]+\?!0:\(a\.[\w$]+=!0,a\.N\.seekTo\(a\.getCurrentTime\(\),\{[\w$]+:"quotaExceeded"/))) return null; R.OB = m[1];
+    if (!(m = one(/a\.mediaElement\.([\w$]+)\(\)>=5&&\(k=/))) return null; R.wc = m[1];
+    if (!(m = one(/this\.id=a;this\.mimeType=b;c\.([\w$]+)>0\|\|\(c\.\1=16E3\)/))) return null; R.xb = m[1];
+    return R;
+  }
+  var AF_TPL =
+    "function n1AutoFormats(s,original){\n" +
+    "  var state=s._n1AutoUhd;\n" +
+    "  function release(){if(state) state.off=true;return original;}\n" +
+    "  try {\n" +
+    "    var p=s.N,u=s.@Ud,d=s.videoData,l=s.loader,id=d.videoId;\n" +
+    "    if(!id) return original;\n" +
+    "    if(state&&state.id!==id) state=s._n1AutoUhd=null;\n" +
+    "    if(state&&state.off) return original;\n" +
+    "    if(!original||!@JW(u.gd)||!u.B||u.B.isLocked()||u.isAudioOnly||(d.@Dg&&(d.@Dg.B||d.@Dg.j))||\n" +
+    "       (u.B.j&&u.B.j<2160)||p.getPreferredQuality()!==\"auto\") return release();\n" +
+    "    var tapped=u.ka&&u.B.reason===\"m\"&&!u.B.j&&!u.B.B&&original.length>1;\n" +
+    "    if((u.ka||original.length)&&!tapped) return release();\n" +
+    "    if(d.isAd()||d.isLivePlayback||d.@gb()||d.@be()||p.@Ql().isInline()||\n" +
+    "       l.@yb||l.isSuspended||l.@OB||p.getPlaybackRate()!==1) return release();\n" +
+    "    var now=Date.now(),quota=window.__n1Q&&window.__n1Q.lastFull;\n" +
+    "    if(quota&&now-quota<30000) return release();\n" +
+    "    var el=p.@Cb();\n" +
+    "    if(el.isPaused()||el.isSeeking()||l.isSeeking()) return release();\n" +
+    "    var cur=d.C&&d.C.video?d.C:u.D&&u.D.info,v=cur&&cur.video;\n" +
+    "    if(!v||cur.@Ja!==\"9\"||cur.isEncrypted()||v.isHdr()||!(v.fps>0&&v.fps<=30)) return release();\n" +
+    "    if(!state&&v.qualityOrdinal!==1080&&v.qualityOrdinal!==1440) return original;\n" +
+    "    var ahead=el.@wc();\n" +
+    "    if(!(ahead>=(state?5:10)&&isFinite(ahead))) return release();\n" +
+    "    if(state){\n" +
+    "      if(v.qualityOrdinal===2160) state.arrived=true;\n" +
+    "      else if(state.arrived||now>state.until||state.requests>=8||v.qualityOrdinal<state.start) return release();\n" +
+    "    }\n" +
+    "    var speed=@bU(s.@Mb,false);\n" +
+    "    if(!(speed>0&&isFinite(speed))) return release();\n" +
+    "    var formats=@Z1a(u),choice=null,i,f,t;\n" +
+    "    for(i=0;i<formats.length;i++){\n" +
+    "      f=formats[i];t=f.video;\n" +
+    "      if(!t||t.qualityOrdinal!==2160||!(t.width>=t.height)||t.fps!==v.fps||\n" +
+    "         !@NH(f)||f.@Ja!==cur.@Ja||f.containerType!==cur.containerType||t.isHdr()||f.isEncrypted()||!(f.@xb>16000)) continue;\n" +
+    "      if(state&&f.id!==state.fid) continue;\n" +
+    "      if(!choice||f.@xb<choice.@xb) choice=f;\n" +
+    "    }\n" +
+    "    window.__n1AF&&window.__n1AF(speed,choice&&choice.@xb);\n" +
+    "    if(!choice||speed<choice.@xb*(state?1.12:1.35)) return release();\n" +
+    "    var q=el.getVideoPlaybackQuality&&el.getVideoPlaybackQuality(),total,drops,record=false;\n" +
+    "    if(q&&q.totalVideoFrames>=0&&q.droppedVideoFrames>=0){\n" +
+    "      total=q.totalVideoFrames;drops=q.droppedVideoFrames;\n" +
+    "      if(state&&state.frames>=0&&total>=state.frames&&drops>=state.drops){total-=state.frames;drops-=state.drops;}\n" +
+    "      if(total>=120&&drops>=4&&drops>total*.02) return release();\n" +
+    "      record=!state||total>=120||q.totalVideoFrames<state.frames;\n" +
+    "    }\n" +
+    "    var result=@OZ(u,[choice]);\n" +
+    "    if(!result||result.length!==1||!(result[0].itag>0)) return release();\n" +
+    "    if(tapped){\n" +
+    "      for(i=0;i<original.length;i++) if(original[i].itag===result[0].itag&&original[i].xtags===result[0].xtags) break;\n" +
+    "      if(i===original.length) return release();\n" +
+    "    }\n" +
+    "    if(!state) state=s._n1AutoUhd={id:id,fid:choice.id,start:v.qualityOrdinal,requests:0,until:now+1000*Math.min(80,ahead+15)};\n" +
+    "    if(record){state.frames=q.totalVideoFrames;state.drops=q.droppedVideoFrames;}\n" +
+    "    state.requests++;\n" +
+    "    window.__n1AF4&&window.__n1AF4();\n" +
+    "    return result;\n" +
+    "  }catch(ignore){return release();}\n" +
+    "}\n";
+  w.__n1AF = function (speed, rate) { stats.afSpeed = speed; stats.afRate = rate || 0; };
+  w.__n1AF4 = function () { stats.af4 = (stats.af4 || 0) + 1; };
+  function patchAutoFormats2(js) {
+    if (js.indexOf('n1AutoFormats') >= 0) return null;
+    var R = n1Names(js);
+    if (!R) return null;
+    var helper = AF_TPL.replace(/@([A-Za-z0-9]+)/g, function (all, k) { return R[k] || all; });
+    if (/@[A-Za-z]/.test(helper.replace(/"[^"]*"/g, ''))) return null;
+    var at = js.indexOf(R.anchor);
+    // Helfer vor die Anweisung setzen, in der der Anker steht (gleicher Gueltigkeitsbereich)
+    var re = /h\.[\w$]+=function\(a\)\{var b=[\w$]+\(this\.loader\)&&a&&a\.[\w$]+!==void 0/g, mm, stmt = -1;
+    while ((mm = re.exec(js)) && mm.index < at) stmt = mm.index;
+    if (stmt < 0 || at - stmt > 20000) return null;
+    stmt -= 1;
+    var newAnchor = R.anchor.replace('b.' + R.field + '=' + R.X + ';', 'b.' + R.field + '=n1AutoFormats(this,' + R.X + ');');
+    return js.slice(0, stmt + 1) + helper + js.slice(stmt + 1, at) + newAnchor + js.slice(at + R.anchor.length);
+  }
   var PERF_OLD = '.L("html5_disable_performance_downgrade")';
   function patchPerf(js) {
     var i = js.indexOf(PERF_OLD);
@@ -898,6 +1003,7 @@
     if ((r = patchAudioOnly(out))) { out = r; lastPatch.audioOnly = true; }
     stats.aoP = lastPatch.audioOnly ? 'als Video' : 'Stelle nicht gefunden';
     if (lastPatch.autoSize && lastPatch.quota && (r = patchAutoFormats(out))) { out = r; lastPatch.autoFormats = true; }
+    else if (lastPatch.autoSize && lastPatch.quota && (r = patchAutoFormats2(out))) { out = r; lastPatch.autoFormats = true; }
     stats.autoP = lastPatch.autoSize ? (lastPatch.autoFormats ? 'bis 4K' : 'Fenster 4K') : 'Stelle nicht gefunden';
     stats.quotaP = lastPatch.quota ? 'abwarten' : 'Stelle nicht gefunden';
     return (lastPatch.buf || lastPatch.loud || lastPatch.quota || lastPatch.perf || lastPatch.autoSize || lastPatch.audioOnly) ? out : null;
@@ -1211,7 +1317,7 @@
     }
     if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
-      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Auto: ' + (stats.autoP || 'wartet') + (stats.vpN ? ' (' + stats.vpN + 'x)' : '') + ', Musik: ' + (stats.aoP || 'wartet') + (stats.aoN ? ' (' + stats.aoN + 'x)' : '') + ', Leistungssperre ' + (stats.perfP || 'wartet') + ' (' + stats.perfCap + ') | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
+      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Auto: ' + (stats.autoP || 'wartet') + (stats.af4 ? ' 4K-Wahl ' + stats.af4 + 'x' : '') + (stats.afSpeed ? ' (Leitung ' + (stats.afSpeed * 8 / 1e6).toFixed(0) + ' / 4K braucht ' + (stats.afRate * 8 * 1.35 / 1e6).toFixed(0) + ' Mbit/s)' : '') + ', Musik: ' + (stats.aoP || 'wartet') + (stats.aoN ? ' (' + stats.aoN + 'x)' : '') + ', Leistungssperre ' + (stats.perfP || 'wartet') + ' (' + stats.perfCap + ') | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
