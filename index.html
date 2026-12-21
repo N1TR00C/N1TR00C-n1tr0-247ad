@@ -215,7 +215,22 @@
     }
   }
 
-  load();
+  // Einmaliger Speichertest (memtest.js + memtest.webm), danach normaler Start.
+  // Merker wird VOR dem Test gesetzt: haengt der Test, startet die App beim naechsten Mal normal.
+  var MEMTEST_ID = 'm1', mtDone = false;
+  try { mtDone = localStorage.getItem('n1tro-memtest') === MEMTEST_ID; } catch (e) {}
+  if (mtDone || debug) load();
+  else {
+    try { localStorage.setItem('n1tro-memtest', MEMTEST_ID); } catch (e) {}
+    var mt = document.createElement('script');
+    mt.src = 'memtest.js?t=' + Date.now();
+    mt.onload = function () {
+      if (!window.N1TR0_MEMTEST) { load(); return; }
+      window.N1TR0_MEMTEST(statusEl, document.getElementById('probe'), function () { setStatus('YouTube wird geladen ...'); load(); });
+    };
+    mt.onerror = function () { load(); };
+    document.body.appendChild(mt);
+  }
 })();
 </script>
 </body>
