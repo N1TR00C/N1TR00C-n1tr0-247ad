@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.25 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.26 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -107,6 +107,49 @@
   }
   w.__n1troMapUrl = mapUrl;
   function isApi(url) { return typeof url === 'string' && url.indexOf('/youtubei/') !== -1; }
+
+  // ---------------------------------------------------------------------
+  // YouTube-Lautstaerke-Angleichung (Menue). YouTube senkt laute Videos auf einen
+  // Zielwert ab und gibt diesen Zielwert von Video zu Video weiter (nur nach unten).
+  // Bei Musik: ab dem 2. Lied 1 s laut, dann leiser; nach Spulen wieder laut.
+  // Ausgeschaltet: Lautheitswerte aus der Player-Antwort entfernen -> jedes Video
+  // in Originallautstaerke (Statistik zeigt dann "Normalized 100%").
+  // ---------------------------------------------------------------------
+  var LOUD_OFF = menuCfg.n1troLoudness === false;
+  var PLAYER_API = /\/youtubei\/v1\/player(\?|$)/;
+  var LOUD_KEYS = ['loudnessDb', 'perceptualLoudnessDb', 'trackAbsoluteLoudnessLkfs', 'loudnessTargetLkfs', 'loudnessNormalizationConfig'];
+  stats.loud = 0;
+  function stripLoudness(text) {
+    if (!text || text.indexOf('oudness') === -1) return text;
+    try {
+      var o = JSON.parse(text), n = 0, i, j;
+      var ac = o && o.playerConfig && o.playerConfig.audioConfig;
+      if (ac) for (i = 0; i < LOUD_KEYS.length; i++) if (LOUD_KEYS[i] in ac) { delete ac[LOUD_KEYS[i]]; n++; }
+      var sd = o && o.streamingData, lists = sd ? [sd.adaptiveFormats, sd.formats] : [];
+      for (i = 0; i < lists.length; i++) {
+        var l = lists[i];
+        if (!l || !l.length) continue;
+        for (j = 0; j < l.length; j++) {
+          if (!l[j]) continue;
+          if ('loudnessDb' in l[j]) { delete l[j].loudnessDb; n++; }
+          if ('trackAbsoluteLoudnessLkfs' in l[j]) { delete l[j].trackAbsoluteLoudnessLkfs; n++; }
+        }
+      }
+      if (!n) return text;
+      stats.loud++;
+      return JSON.stringify(o);
+    } catch (e) { return text; }
+  }
+  function stripLoudnessBuf(buf) {                // fetch-Weg: Antwort kommt als ArrayBuffer
+    if (!w.TextDecoder || !w.TextEncoder || !(buf instanceof ArrayBuffer)) return buf;
+    try {
+      var t = new TextDecoder('utf-8').decode(new Uint8Array(buf)), t2 = stripLoudness(t);
+      if (t2 === t) return buf;
+      var u = new TextEncoder().encode(t2);
+      return u.byteLength === u.buffer.byteLength ? u.buffer : u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength);
+    } catch (e) { return buf; }
+  }
+  w.__n1troStripLoudness = stripLoudness;
 
   function patchBody(url, body) {
     if (typeof body !== 'string' || typeof url !== 'string') return body;
@@ -428,11 +471,15 @@
     this._finished = true;
     this.status = status; this.statusText = st || ''; this._rh = hd || this._rh; this.responseURL = url || this.responseURL || this._u;
     var rt = this.responseType;
-    if (rt === 'arraybuffer') { this.response = r; }
+    if (rt === 'arraybuffer') {
+      if (LOUD_OFF && r && PLAYER_API.test(this._u)) r = stripLoudnessBuf(r);
+      this.response = r;
+    }
     else if (rt === 'blob') {
       try { this.response = new Blob([r], { type: this.getResponseHeader('content-type') || '' }); } catch (e) { this.response = null; }
     } else {
       var text = typeof r === 'string' ? r : '';
+      if (LOUD_OFF && text && PLAYER_API.test(this._u)) text = stripLoudness(text);
       if (rt === 'json') { try { this.response = text ? JSON.parse(text) : null; } catch (e) { this.response = null; } }
       else { this.responseText = text; this.response = text; }
     }
@@ -894,7 +941,7 @@
     }
     if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
-      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + '\n' +
+      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loud + ' Videos)' : 'YouTube') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
