@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.35 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.38 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -829,6 +829,7 @@
     var now = Date.now();
     if (!qFirst || now - qLast > 3000) { qFirst = now; stats.qEp++; }   // neuer Speicher-voll-Fall
     qLast = now;
+    w.__n1Q.lastFull = now;
     if (now - qFirst < 20000) return true;                              // abwarten, gleich nochmal
     stats.qGive++;
     return false;                                                       // > 20 s: YouTube-Original
@@ -909,6 +910,80 @@
       consume.replace('return new hB','if(this.xhr&&this.xhr._n1Consumed)this.xhr._n1Consumed(a);return new hB')+
       js.slice(k+consume.length,l)+body.replace('a.split(1).pm','n1Body(a)')+js.slice(l+body.length);
   }
+  // Nur bei Auto und ausreichend Reserve in normalen VP9-SDR-Videos bis 30 fps.
+  // Auf einen bereits gepufferten Abschnitt folgt die erste neue SABR-Anfrage.
+  // Bei Problemen die Formatwahl fuer den restlichen Durchlauf wieder abgeben.
+  function patchAutoFormats(js) {
+    var start="h.tN=function(a){var b=v_(this.loader)&&a&&a.jC!==void 0",
+        anchor="JW(W.gd)&&!W.ka?W=[]:(a=Z1a(W),a.length===0&&(a=W.K),W=OZ(W,a));b.XB=W;b.WB=x_(this)",
+        a=uniquePart(js,start), b=uniquePart(js,anchor);
+    if(a<0||b<a+start.length||b-a>12000||js.indexOf("n1AutoFormats")!==-1||
+       uniquePart(js,"function Z1a(a){var b;if((b=a.B)==null?0:b.isLocked())return a.videoInfos;")<0||
+       uniquePart(js,"h.getPreferredQuality=function(){if(this.We){var a=this.We;a=a.videoData.Dg.compose(a.videoData.bH);")<0||
+       uniquePart(js,"function bU(a,b,c){")<0||uniquePart(js,"function NH(a){")<0) return null;
+    var helper="function n1AutoFormats(s,original){\n" +
+      "  var state=s._n1AutoUhd;\n" +
+      "  function release(){if(state) state.off=true;return original;}\n" +
+      "  try {\n" +
+      "    var p=s.N,u=s.Ud,d=s.videoData,l=s.loader,id=d.videoId;\n" +
+      "    if(!id) return original;\n" +
+      "    if(state&&state.id!==id) state=s._n1AutoUhd=null;\n" +
+      "    if(state&&state.off) return original;\n" +
+      "    if(!original||!JW(u.gd)||!u.B||u.B.isLocked()||u.isAudioOnly||\n" +
+      "       (d.Dg&&(d.Dg.B||d.Dg.j))||\n" +
+      "       (u.B.j&&u.B.j<2160)||p.getPreferredQuality()!==\"auto\") return release();\n" +
+      "    var tapped=u.ka&&u.B.reason===\"m\"&&!u.B.j&&!u.B.B&&original.length>1;\n" +
+      "    if((u.ka||original.length)&&!tapped) return release();\n" +
+      "    if(d.isAd()||d.isLivePlayback||d.gb()||d.be()||p.Ql().isInline()||\n" +
+      "       l.yb||l.isSuspended||l.OB||p.getPlaybackRate()!==1) return release();\n" +
+      "    var now=Date.now(),quota=window.__n1Q&&window.__n1Q.lastFull;\n" +
+      "    if(quota&&now-quota<30000) return release();\n" +
+      "    var el=p.Cb();\n" +
+      "    if(el.isPaused()||el.isSeeking()||l.isSeeking()) return release();\n" +
+      "    var cur=d.C&&d.C.video?d.C:u.D&&u.D.info,v=cur&&cur.video;\n" +
+      "    if(!v||cur.Ja!==\"9\"||cur.isEncrypted()||v.isHdr()||!(v.fps>0&&v.fps<=30)) return release();\n" +
+      "    if(!state&&v.qualityOrdinal!==1080&&v.qualityOrdinal!==1440) return original;\n" +
+      "    var ahead=el.wc();\n" +
+      "    if(!(ahead>=(state?5:10)&&isFinite(ahead))) return release();\n" +
+      "    if(state){\n" +
+      "      if(v.qualityOrdinal===2160) state.arrived=true;\n" +
+      "      else if(state.arrived||now>state.until||state.requests>=8||v.qualityOrdinal<state.start) return release();\n" +
+      "    }\n" +
+      "    var speed=bU(s.Mb,false);\n" +
+      "    if(!(speed>0&&isFinite(speed))) return release();\n" +
+      "    var formats=Z1a(u),choice=null,i,f,t;\n" +
+      "    for(i=0;i<formats.length;i++){\n" +
+      "      f=formats[i];t=f.video;\n" +
+      "      if(!t||t.qualityOrdinal!==2160||!(t.width>=t.height)||t.fps!==v.fps||\n" +
+      "         !NH(f)||f.Ja!==cur.Ja||f.containerType!==cur.containerType||t.isHdr()||f.isEncrypted()||!(f.xb>16000)) continue;\n" +
+      "      if(state&&f.id!==state.fid) continue;\n" +
+      "      if(!choice||f.xb<choice.xb) choice=f;\n" +
+      "    }\n" +
+      "    if(!choice||speed<choice.xb*(state?1.12:1.35)) return release();\n" +
+      "    // Bei Bildverlusten keine hoehere Last anfordern.\n" +
+      "    var q=el.getVideoPlaybackQuality&&el.getVideoPlaybackQuality(),total,drops,record=false;\n" +
+      "    if(q&&q.totalVideoFrames>=0&&q.droppedVideoFrames>=0){\n" +
+      "      total=q.totalVideoFrames;drops=q.droppedVideoFrames;\n" +
+      "      if(state&&state.frames>=0&&total>=state.frames&&drops>=state.drops){\n" +
+      "        total-=state.frames;drops-=state.drops;\n" +
+      "      }\n" +
+      "      if(total>=120&&drops>=4&&drops>total*.02) return release();\n" +
+      "      record=!state||total>=120||q.totalVideoFrames<state.frames;\n" +
+      "    }\n" +
+      "    var result=OZ(u,[choice]);\n" +
+      "    if(!result||result.length!==1||!(result[0].itag>0)) return release();\n" +
+      "    if(tapped){\n" +
+      "      for(i=0;i<original.length;i++) if(original[i].itag===result[0].itag&&original[i].xtags===result[0].xtags) break;\n" +
+      "      if(i===original.length) return release();\n" +
+      "    }\n" +
+      "    if(!state) state=s._n1AutoUhd={id:id,fid:choice.id,start:v.qualityOrdinal,requests:0,until:now+1000*Math.min(80,ahead+15)};\n" +
+      "    if(record){state.frames=q.totalVideoFrames;state.drops=q.droppedVideoFrames;}\n" +
+      "    state.requests++;\n" +
+      "    return result;\n" +
+      "  }catch(ignore){return release();}\n" +
+      "}\n";
+    return js.slice(0,a)+helper+js.slice(a,b)+anchor.replace("b.XB=W;","b.XB=n1AutoFormats(this,W);")+js.slice(b+anchor.length);
+  }
   function patchPlayerJs(js) {
     var out = js, r;
     lastPatch = { buf: false, loud: false, quota: false };
@@ -918,7 +993,8 @@
     stats.quotaP = lastPatch.quota ? 'abwarten' : 'Stelle nicht gefunden';
     if ((r = patchAutoSize(out))) { out=r; lastPatch.autoSize=true; }
     if ((r = patchPackets(out))) { out=r; lastPatch.packets=true; }
-    return (lastPatch.buf || lastPatch.loud || lastPatch.quota || lastPatch.autoSize || lastPatch.packets) ? out : null;
+    if (lastPatch.autoSize && lastPatch.quota && (r = patchAutoFormats(out))) { out=r; lastPatch.autoFormats=true; }
+    return (lastPatch.buf || lastPatch.loud || lastPatch.quota || lastPatch.autoSize || lastPatch.packets || lastPatch.autoFormats) ? out : null;
   }
   w.__n1troPatchPlayerJs = patchPlayerJs;
   function loadPatchedPlayer(el, url, set) {
