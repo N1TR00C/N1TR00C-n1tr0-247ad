@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.43 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.44 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -809,12 +809,14 @@
       "    if(el.isPaused()||el.isSeeking()||l.isSeeking()) return release();\n" +
       "    var cur=d.C&&d.C.video?d.C:u.D&&u.D.info,v=cur&&cur.video;\n" +
       "    if(!v||cur.Ja!==\"9\"||cur.isEncrypted()||v.isHdr()||!(v.fps>0&&v.fps<=30)) return release();\n" +
-      "    if(!state&&v.qualityOrdinal!==1080&&v.qualityOrdinal!==1440) return original;\n" +
+      "    if(!state&&!(v.qualityOrdinal>=480&&v.qualityOrdinal<2160)) return original;\n" +
       "    var ahead=el.wc();\n" +
       "    if(!(ahead>=(state?5:10)&&isFinite(ahead))) return release();\n" +
       "    if(state){\n" +
+      "      var got=u.D&&u.D.info&&u.D.info.video&&u.D.info.video.qualityOrdinal===2160;\n" +
+      "      if(got) state.got=true;\n" +
       "      if(v.qualityOrdinal===2160) state.arrived=true;\n" +
-      "      else if(state.arrived||now>state.until||state.requests>=8||v.qualityOrdinal<state.start) return release();\n" +
+      "      else if(state.arrived||now>state.until||(!state.got&&state.requests>=8)||v.qualityOrdinal<state.start) return release();\n" +
       "    }\n" +
       "    var speed=bU(s.Mb,false);\n" +
       "    if(!(speed>0&&isFinite(speed))) return release();\n" +
@@ -843,7 +845,7 @@
       "      for(i=0;i<original.length;i++) if(original[i].itag===result[0].itag&&original[i].xtags===result[0].xtags) break;\n" +
       "      if(i===original.length) return release();\n" +
       "    }\n" +
-      "    if(!state) state=s._n1AutoUhd={id:id,fid:choice.id,start:v.qualityOrdinal,requests:0,until:now+1000*Math.min(80,ahead+15)};\n" +
+      "    if(!state) state=s._n1AutoUhd={id:id,fid:choice.id,start:v.qualityOrdinal,requests:0,until:now+1000*Math.min(240,ahead+30)};\n" +
       "    if(record){state.frames=q.totalVideoFrames;state.drops=q.droppedVideoFrames;}\n" +
       "    state.requests++;\n" +
       "    return result;\n" +
@@ -950,6 +952,7 @@
   // Alle internen Namen werden beim Laden aus dem Player selbst ermittelt.
   // Nur bei "Automatisch", VP9 ohne HDR bis 30 Bilder/s, mind. 10 s Vorrat und
   // genug Leitung (1,35x der 4K-Datenrate). Bei Problemen gibt es die Wahl an YouTube zurueck.
+  // Seit 0.7.44 auch aus 480p/720p heraus (z.B. Lied nach Lied startet bei 720p und bleibt dort).
   // ---------------------------------------------------------------------
   function n1Names(js) {
     var R = {}, m;
@@ -994,12 +997,14 @@
     "    if(el.isPaused()||el.isSeeking()||l.isSeeking()) return release();\n" +
     "    var cur=d.C&&d.C.video?d.C:u.D&&u.D.info,v=cur&&cur.video;\n" +
     "    if(!v||cur.@Ja!==\"9\"||cur.isEncrypted()||v.isHdr()||!(v.fps>0&&v.fps<=30)) return release();\n" +
-    "    if(!state&&v.qualityOrdinal!==1080&&v.qualityOrdinal!==1440) return original;\n" +
+    "    if(!state&&!(v.qualityOrdinal>=480&&v.qualityOrdinal<2160)) return original;\n" +
     "    var ahead=el.@wc();\n" +
     "    if(!(ahead>=(state?5:10)&&isFinite(ahead))) return release();\n" +
     "    if(state){\n" +
+    "      var got=u.D&&u.D.info&&u.D.info.video&&u.D.info.video.qualityOrdinal===2160;\n" +
+    "      if(got) state.got=true;\n" +
     "      if(v.qualityOrdinal===2160) state.arrived=true;\n" +
-    "      else if(state.arrived||now>state.until||state.requests>=8||v.qualityOrdinal<state.start) return release();\n" +
+    "      else if(state.arrived||now>state.until||(!state.got&&state.requests>=8)||v.qualityOrdinal<state.start) return release();\n" +
     "    }\n" +
     "    var speed=@bU(s.@Mb,false);\n" +
     "    if(!(speed>0&&isFinite(speed))) return release();\n" +
@@ -1026,7 +1031,7 @@
     "      for(i=0;i<original.length;i++) if(original[i].itag===result[0].itag&&original[i].xtags===result[0].xtags) break;\n" +
     "      if(i===original.length) return release();\n" +
     "    }\n" +
-    "    if(!state) state=s._n1AutoUhd={id:id,fid:choice.id,start:v.qualityOrdinal,requests:0,until:now+1000*Math.min(80,ahead+15)};\n" +
+    "    if(!state) state=s._n1AutoUhd={id:id,fid:choice.id,start:v.qualityOrdinal,requests:0,until:now+1000*Math.min(240,ahead+30)};\n" +
     "    if(record){state.frames=q.totalVideoFrames;state.drops=q.droppedVideoFrames;}\n" +
     "    state.requests++;\n" +
     "    window.__n1AF4&&window.__n1AF4();\n" +
