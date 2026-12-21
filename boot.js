@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.47 */
+/* N1TR0 YouTube lite v0.7.48 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -417,14 +417,14 @@
     this.status = status; this.statusText = st || ''; this._rh = hd || this._rh; this.responseURL = url || this.responseURL || this._u;
     var rt = this.responseType;
     if (rt === 'arraybuffer') {
-      if (LOUD_OFF && r && PLAYER_API.test(this._u)) r = stripLoudnessBuf(r);
+      if (LOUD_OFF && !loudPatched && r && PLAYER_API.test(this._u)) r = stripLoudnessBuf(r);
       this.response = r;
     }
     else if (rt === 'blob') {
       try { this.response = new Blob([r], { type: this.getResponseHeader('content-type') || '' }); } catch (e) { this.response = null; }
     } else {
       var text = typeof r === 'string' ? r : '';
-      if (LOUD_OFF && text && PLAYER_API.test(this._u)) text = stripLoudness(text);
+      if (LOUD_OFF && !loudPatched && text && PLAYER_API.test(this._u)) text = stripLoudness(text);
       if (rt === 'json') { try { this.response = text ? JSON.parse(text) : null; } catch (e) { this.response = null; } }
       else { this.responseText = text; this.response = text; }
     }
@@ -596,6 +596,22 @@
   stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
   stats.loudP = LOUD_OFF ? 'wartet' : '';
   var lastPatch = { buf: false, loud: false }, loudPatched = false;
+  function near(js, anchor, re, back, fwd, all) {
+    var i = -1, hits = [], last = -1;
+    while ((i = js.indexOf(anchor, i + 1)) >= 0) {
+      var a = Math.max(0, i - back), m = js.slice(a, i + fwd).match(re);
+      if (!m || a + m.index === last) continue;
+      m.at = last = a + m.index;
+      if (!all) return m;
+      hits.push(m);
+    }
+    return all ? hits : null;
+  }
+  function swapOne(js, anchor, re, back, fwd, make) {
+    var h = near(js, anchor, re, back, fwd, true);
+    if (h.length !== 1) return null;
+    return js.slice(0, h[0].at) + make.apply(null, h[0]) + js.slice(h[0].at + h[0][0].length);
+  }
   function patchBuf(js) {
     var i = js.indexOf(BUF_OLD);
     if (i < 1 || js.indexOf(BUF_OLD, i + 1) !== -1) return null;
@@ -614,11 +630,11 @@
     if (parts.length < 2 || parts.length > 3) return null;
     return js.slice(0, f) + parts.join('Math.min(1,1||Math.pow(10,') + js.slice(a);
   }
-  var QUOTA_RE = /function ([\w$]+)\(a\)\{(return a\.([\w$]+)\?a\.([\w$]+)\?!0:\(a\.\4=!0,a\.N\.seekTo\(a\.getCurrentTime\(\),\{[\w$]+:"quotaExceeded"[^}]*\}\),!1\):\(a\.\3=!0,!1\))\}/g;
+  var QUOTA_RE = /function ([\w$]+)\(a\)\{(return a\.([\w$]+)\?a\.([\w$]+)\?!0:\(a\.\4=!0,a\.N\.seekTo\(a\.getCurrentTime\(\),\{[\w$]+:"quotaExceeded"[^}]*\}\),!1\):\(a\.\3=!0,!1\))\}/;
   function patchQuota(js) {
-    var m = js.match(QUOTA_RE);
-    if (!m || m.length !== 1) return null;
-    return js.replace(QUOTA_RE, 'function $1(a){if(window.__n1Q&&window.__n1Q())return!1;$2}');
+    return swapOne(js, '"quotaExceeded"', QUOTA_RE, 300, 200, function (all, name, rest) {
+      return 'function ' + name + '(a){if(window.__n1Q&&window.__n1Q())return!1;' + rest + '}';
+    });
   }
   var qFirst = 0, qLast = 0, qMoveT = -1, qMoveAt = 0, qEnd = false;
   stats.qEp = 0; stats.qGive = 0; stats.qStuck = 0;
@@ -634,24 +650,26 @@
     w.__n1Q.lastFull = now;
     if (t !== qMoveT) { qMoveT = t; qMoveAt = now; }
     else if (v && v.paused && aheadOf(v) >= 1) qMoveAt = now;
-    if (now - qMoveAt >= 3000) { if (!qEnd) { qEnd = true; stats.qStuck++; } return false; }
+    if (now - qMoveAt >= 3000) { if (!qEnd) { qEnd = true; stats.qStuck++; } w.__n1Q.lastBad = now; return false; }
     if (now - qFirst < 20000) return true;
     if (!qEnd) { qEnd = true; stats.qGive++; }
+    w.__n1Q.lastBad = now;
     return false;
   };
   w.__n1Vp = function (size) {
     if (size && size.width === 1920 && size.height === 1080) { stats.vpN = (stats.vpN || 0) + 1; return { width: 3840, height: 2160 }; }
     return size;
   };
-  var VP_SABR_RE = /([\w$]+)=([\w$]+)\.([\w$]+)\(\),([\w$]+)=\1\.width,([\w$]+)=\1\.height;([\w$]+)\.([\w$]+)=Math\.max\(\4,([\w$]+)\);\6\.([\w$]+)=Math\.max\(\5,([\w$]+)\);/g;
-  var VP_CAP_RE = /var c=this\.([\w$]+)\((!!a\.[\w$]+\.[\w$]+)\);([\w$]+\(a\.videoData\)\|\|[\w$]+\(a\.videoData\);a=a\.[\w$]+\.videoInfos;)/g;
+  var VP_SABR_RE = /([\w$]+)=([\w$]+)\.([\w$]+)\(\),([\w$]+)=\1\.width,([\w$]+)=\1\.height;([\w$]+)\.([\w$]+)=Math\.max\(\4,([\w$]+)\);\6\.([\w$]+)=Math\.max\(\5,([\w$]+)\);/;
+  var VP_CAP_RE = /var c=this\.([\w$]+)\((!!a\.[\w$]+\.[\w$]+)\);([\w$]+\(a\.videoData\)\|\|[\w$]+\(a\.videoData\);a=a\.[\w$]+\.videoInfos;)/;
   function patchViewport(js) {
-    var m1 = js.match(VP_SABR_RE), m2 = js.match(VP_CAP_RE);
-    if (!m1 || m1.length !== 1 || !m2 || m2.length !== 1 || js.indexOf('__n1Vp') >= 0) return null;
-    js = js.replace(VP_SABR_RE, function (all, h, c, f) {
-      return all.replace(h + '=' + c + '.' + f + '()', h + '=window.__n1Vp?window.__n1Vp(' + c + '.' + f + '()):' + c + '.' + f + '()');
+    if (js.indexOf('__n1Vp') >= 0) return null;
+    var out = swapOne(js, '.height;', VP_SABR_RE, 120, 160, function (all, h, c, f) {
+      return all.replace(h + '=' + c + '.' + f + '()', function () { return h + '=window.__n1Vp?window.__n1Vp(' + c + '.' + f + '()):' + c + '.' + f + '()'; });
     });
-    return js.replace(VP_CAP_RE, 'var c=window.__n1Vp?window.__n1Vp(this.$1($2)):this.$1($2);$3');
+    return out && swapOne(out, '(a.videoData)||', VP_CAP_RE, 80, 120, function (all, f, arg, rest) {
+      return 'var c=window.__n1Vp?window.__n1Vp(this.' + f + '(' + arg + ')):this.' + f + '(' + arg + ');' + rest;
+    });
   }
   w.__n1Ao = function () { stats.aoN = (stats.aoN || 0) + 1; return false; };
   var AO_FLAGS = ['cast_prefer_audio_only_for_atv_and_uploads', 'kabuki_pangea_prefer_audio_only_for_atv_and_uploads'];
@@ -702,32 +720,32 @@
     } catch (e) {}
   })();
   w.__n1Atv = function () { stats.atvN = (stats.atvN || 0) + 1; return true; };
-  var ATV_MSE_RE = /(\.[\w$]+=function\(\)\{return this\.qa\(\)\.j\.ea\([\w$]+\)&&!this\.videoData\.isLivePlayback&&[^{}]{0,200}?&&!\(this\.qa\(\)\.j\.ea\([\w$]+\)&&\()this\.videoData\.musicVideoType==="MUSIC_VIDEO_TYPE_ATV"\|\|/g;
+  var ATV_MSE_RE = /(\.[\w$]+=function\(\)\{return this\.qa\(\)\.j\.ea\([\w$]+\)&&!this\.videoData\.isLivePlayback&&[^{}]{0,200}?&&!\(this\.qa\(\)\.j\.ea\([\w$]+\)&&\()this\.videoData\.musicVideoType==="MUSIC_VIDEO_TYPE_ATV"\|\|/;
   function patchAtvMse(js) {
-    var m = js.match(ATV_MSE_RE);
-    if (!m || m.length !== 1) return null;
-    return js.replace(ATV_MSE_RE, '$1(this.videoData.musicVideoType==="MUSIC_VIDEO_TYPE_ATV"&&!(window.__n1Atv&&window.__n1Atv()))||');
+    var t = 'this.videoData.musicVideoType==="MUSIC_VIDEO_TYPE_ATV"';
+    return swapOne(js, t + '||', ATV_MSE_RE, 450, 80, function (all, head) {
+      return head + '(' + t + '&&!(window.__n1Atv&&window.__n1Atv()))||';
+    });
   }
   function n1Names(js) {
     var R = {}, m;
-    function one(re, js2) { var a = (js2 || js).match(re); return a; }
-    if (!(m = one(/([\w$]+)\(([\w$]+)\.gd\)&&!\2\.ka\?\2=\[\]:\(a=([\w$]+)\(\2\),a\.length===0&&\(a=\2\.K\),\2=([\w$]+)\(\2,a\)\);b\.([\w$]+)=\2;/))) return null;
+    if (!(m = near(js, ',a.length===0&&(a=', /([\w$]+)\(([\w$]+)\.gd\)&&!\2\.ka\?\2=\[\]:\(a=([\w$]+)\(\2\),a\.length===0&&\(a=\2\.K\),\2=([\w$]+)\(\2,a\)\);b\.([\w$]+)=\2;/, 160, 160))) return null;
     R.JW = m[1]; R.X = m[2]; R.Z1a = m[3]; R.OZ = m[4]; R.field = m[5]; R.anchor = m[0];
-    var at = js.indexOf(m[0]), before = js.slice(Math.max(0, at - 400), at);
+    var at = R.at = m.at, before = js.slice(Math.max(0, at - 400), at);
     var u = before.match(new RegExp('\\b' + R.X.replace(/\$/g, '\\$') + '=this\\.([\\w$]+);[^;]*$'));
     if (!u) return null; R.Ud = u[1];
-    if (!(m = one(/var b=\{\},c=a\.N,d=a\.la,e=a\.([\w$]+),f=c\.getVideoData\(\)/))) return null; R.Mb = m[1];
-    if (!(m = one(/b\.[\w$]+=([\w$]+)\(e,!t\)\}var v=/))) return null; R.bU = m[1];
-    if (!(m = one(/function ([\w$]+)\(a\)\{return a\.([\w$]+)==="9"\|\|a\.\2==="\("\|\|a\.\2==="9h"\|\|a\.\2==="\(h"\}/))) return null; R.NH = m[1]; R.Ja = m[2];
-    if (!(m = one(/a\.N\.([\w$]+)\(\)\.isInline\(\)/))) return null; R.Ql = m[1];
-    if (!(m = one(/getVideoLoadedFraction=function\(\)\{if\([\w$]+\(this\.getVideoData\(\)\)\)return 1;var a=this\.N\.([\w$]+)\(\);/))) return null; R.Cb = m[1];
-    if (!(m = one(/this\.[\w$]+\(a\);this\.videoData\.([\w$]+)=a;if\(this\.[\w$]+&&b\)\{b=this\./))) return null; R.Dg = m[1];
-    if (!(m = one(/if\(!([\w$]+)\.([\w$]+)\(\)\)\{var ([\w$]+)=\1\.videoId;/))) return null; R.gb = m[2];
-    if (!(m = one(/A=f\.([\w$]+)\(\)\|\|[\w$]+\(f\),/))) return null; R.be = m[1];
-    if (!(m = one(/this\.N=a;this\.schedule=b;this\.policy=c;this\.[\w$]+=d;this\.[\w$]+=l;this\.[\w$]+=m;this\.([\w$]+)=this\.za=null;/))) return null; R.yb = m[1];
-    if (!(m = one(/function [\w$]+\(a\)\{(?:if\(window\.__n1Q&&window\.__n1Q\(\)\)return!1;)?return a\.([\w$]+)\?a\.[\w$]+\?!0:\(a\.[\w$]+=!0,a\.N\.seekTo\(a\.getCurrentTime\(\),\{[\w$]+:"quotaExceeded"/))) return null; R.OB = m[1];
-    if (!(m = one(/a\.mediaElement\.([\w$]+)\(\)>=5&&\(k=/))) return null; R.wc = m[1];
-    if (!(m = one(/this\.id=a;this\.mimeType=b;c\.([\w$]+)>0\|\|\(c\.\1=16E3\)/))) return null; R.xb = m[1];
+    if (!(m = near(js, 'var b={},c=a.N,d=a.la', /var b=\{\},c=a\.N,d=a\.la,e=a\.([\w$]+),f=c\.getVideoData\(\)/, 0, 120))) return null; R.Mb = m[1];
+    if (!(m = near(js, '(e,!t)}var v=', /b\.[\w$]+=([\w$]+)\(e,!t\)\}var v=/, 60, 40))) return null; R.bU = m[1];
+    if (!(m = near(js, '==="9"||a.', /function ([\w$]+)\(a\)\{return a\.([\w$]+)==="9"\|\|a\.\2==="\("\|\|a\.\2==="9h"\|\|a\.\2==="\(h"\}/, 60, 120))) return null; R.NH = m[1]; R.Ja = m[2];
+    if (!(m = near(js, '().isInline()', /a\.N\.([\w$]+)\(\)\.isInline\(\)/, 40, 40))) return null; R.Ql = m[1];
+    if (!(m = near(js, 'getVideoLoadedFraction=function(){if(', /getVideoLoadedFraction=function\(\)\{if\([\w$]+\(this\.getVideoData\(\)\)\)return 1;var a=this\.N\.([\w$]+)\(\);/, 0, 180))) return null; R.Cb = m[1];
+    if (!(m = near(js, '(a);this.videoData.', /this\.[\w$]+\(a\);this\.videoData\.([\w$]+)=a;if\(this\.[\w$]+&&b\)\{b=this\./, 40, 120))) return null; R.Dg = m[1];
+    if (!(m = near(js, '.videoId;', /if\(!([\w$]+)\.([\w$]+)\(\)\)\{var ([\w$]+)=\1\.videoId;/, 90, 40))) return null; R.gb = m[2];
+    if (!(m = near(js, 'A=f.', /A=f\.([\w$]+)\(\)\|\|[\w$]+\(f\),/, 0, 60))) return null; R.be = m[1];
+    if (!(m = near(js, 'this.N=a;this.schedule=b;this.policy=c;', /this\.N=a;this\.schedule=b;this\.policy=c;this\.[\w$]+=d;this\.[\w$]+=l;this\.[\w$]+=m;this\.([\w$]+)=this\.za=null;/, 0, 260))) return null; R.yb = m[1];
+    if (!(m = near(js, '"quotaExceeded"', /function [\w$]+\(a\)\{(?:if\(window\.__n1Q&&window\.__n1Q\(\)\)return!1;)?return a\.([\w$]+)\?a\.[\w$]+\?!0:\(a\.[\w$]+=!0,a\.N\.seekTo\(a\.getCurrentTime\(\),\{[\w$]+:"quotaExceeded"/, 300, 60))) return null; R.OB = m[1];
+    if (!(m = near(js, '()>=5&&(k=', /a\.mediaElement\.([\w$]+)\(\)>=5&&\(k=/, 60, 40))) return null; R.wc = m[1];
+    if (!(m = near(js, 'this.id=a;this.mimeType=b;c.', /this\.id=a;this\.mimeType=b;c\.([\w$]+)>0\|\|\(c\.\1=16E3\)/, 0, 120))) return null; R.xb = m[1];
     return R;
   }
   var AF_TPL =
@@ -746,7 +764,7 @@
     "    if((u.ka||original.length)&&!tapped) return original;\n" +
     "    if(d.isAd()||d.isLivePlayback||d.@gb()||d.@be()||p.@Ql().isInline()||\n" +
     "       l.@yb||l.isSuspended||l.@OB||p.getPlaybackRate()!==1) return original;\n" +
-    "    var now=Date.now(),quota=window.__n1Q&&window.__n1Q.lastFull;\n" +
+    "    var now=Date.now(),quota=window.__n1Q&&window.__n1Q.lastBad;\n" +
     "    if(quota&&now-quota<30000) return dip();\n" +
     "    var el=p.@Cb();\n" +
     "    if((el.isPaused()&&!state)||el.isSeeking()||l.isSeeking()) return original;\n" +
@@ -807,10 +825,11 @@
     if (!R) return null;
     var helper = AF_TPL.replace(/@([A-Za-z0-9]+)/g, function (all, k) { return R[k] || all; });
     if (/@[A-Za-z]/.test(helper.replace(/"[^"]*"/g, ''))) return null;
-    var at = js.indexOf(R.anchor);
-    var re = /h\.[\w$]+=function\(a\)\{var b=[\w$]+\(this\.loader\)&&a&&a\.[\w$]+!==void 0/g, mm, stmt = -1;
-    while ((mm = re.exec(js)) && mm.index < at) stmt = mm.index;
-    if (stmt < 0 || at - stmt > 20000) return null;
+    var at = R.at;
+    var from = Math.max(0, at - 20000), part = js.slice(from, at), stmt = -1, mm;
+    var re = /h\.[\w$]+=function\(a\)\{var b=[\w$]+\(this\.loader\)&&a&&a\.[\w$]+!==void 0/g;
+    while ((mm = re.exec(part))) stmt = from + mm.index;
+    if (stmt < 0) return null;
     stmt -= 1;
     var newAnchor = R.anchor.replace('b.' + R.field + '=' + R.X + ';', 'b.' + R.field + '=n1AutoFormats(this,' + R.X + ');');
     return js.slice(0, stmt + 1) + helper + js.slice(stmt + 1, at) + newAnchor + js.slice(at + R.anchor.length);
@@ -1164,6 +1183,7 @@
     if (!root || root.className.indexOf('ytaf-remove-borders') === -1 || !d.body || dotScans >= 30) return;
     var now = Date.now();
     if (now - dotLast < 1500) return;
+    if (d.querySelector('.QFqCxd')) { dotScans = 30; return; }
     dotLast = now; dotScans++;
     var list = d.getElementsByTagName('yt-formatted-string'), added = false;
     for (var i = 0; i < list.length && i < 200; i++) {

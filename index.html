@@ -54,8 +54,13 @@
     } catch (e) { set(VERSION); }
     setTimeout(function () { set(VERSION); }, 3500);
   })();
-  function withVersion(cb) { if (liveVersion) cb(); else versionWaiters.push(cb); }
   var base = window.location.href.replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
+  withVersion(function () {
+    ['boot.js', 'userScript.js'].forEach(function (f) {
+      try { var p = new XMLHttpRequest(); p.open('GET', base + f + '?v=' + liveVersion, true); p.send(); } catch (e) {}
+    });
+  });
+  function withVersion(cb) { if (liveVersion) cb(); else versionWaiters.push(cb); }
   var tries = 0;
   function setStatus(text, isErr) {
     statusEl.className = isErr ? 'err' : '';
