@@ -91,7 +91,7 @@ index 262062a..bfe59c1 100644
      cfgSnapshot[CONFIG_KEYS.GUEST_PROMPTS] ||
      cfgSnapshot[CONFIG_KEYS.ENDCARDS] ||
 diff --git a/src/config.js b/src/config.js
-index e2c3c76..5604a3e 100644
+index e2c3c76..d1ff95c 100644
 --- a/src/config.js
 +++ b/src/config.js
 @@ -74,6 +74,20 @@ export const sbModesHighlight = {
@@ -115,7 +115,7 @@ index e2c3c76..5604a3e 100644
  export const forcePreviewModes = {
    disabled: 'Disabled',
    force_on: 'Force On',
-@@ -137,7 +151,11 @@ const configOptions = new Map([
+@@ -137,7 +151,12 @@ const configOptions = new Map([
    ['forceHighResVideo', { default: false, desc: 'Force Max Quality' }],
    ['forceVideoCodec', { default: 'auto', desc: 'Force Video Codec' }],
    //['enablePlaybackSpeed', { default: true, desc: 'Playback Speed Control' }],
@@ -124,12 +124,13 @@ index e2c3c76..5604a3e 100644
 +  ['n1troUiMode', { default: 'animation', desc: 'UI-Modus' }],
 +  ['n1troInfoBox', { default: false, desc: 'N1TR0 Infokasten (Diagnose)' }],
 +  ['n1troBuffer4k', { default: 'standard', desc: '4K-Puffer' }],
-+  ['n1troLoudness', { default: true, desc: 'YouTube-Lautstaerke-Angleichung' }]
++  ['n1troLoudness', { default: true, desc: 'YouTube-Lautstaerke-Angleichung' }],
++  ['n1troQuotaFix', { default: true, desc: 'Speicher-voll-Schutz' }]
  ]);
  
  // Register shortcut keys 0-9
 diff --git a/src/ui.js b/src/ui.js
-index 707caea..b7c6504 100644
+index 707caea..ca7811b 100644
 --- a/src/ui.js
 +++ b/src/ui.js
 @@ -1,7 +1,7 @@
@@ -141,7 +142,7 @@ index 707caea..b7c6504 100644
  import './ui.css';
  import './auto-login.js';
  import './return-dislike.js';
-@@ -664,6 +664,19 @@ function createOptionsPanel() {
+@@ -664,6 +664,21 @@ function createOptionsPanel() {
      }
  
      pageUITweaks.appendChild(createSection('Player UI Tweaks', playerUITweaks));
@@ -156,12 +157,14 @@ index 707caea..b7c6504 100644
 +      createCycleControl('n1troBuffer4k', configGetDesc('n1troBuffer4k'), Object.keys(n1troBuffer4kModes), n1troBuffer4kModes),
 +      hint('Vorrat fuer 1440p/4K | Zeigt der Infokasten "Speicher voll" ueber 0: zurueck auf Standard | Gilt nach App-Neustart'),
 +      createConfigCheckbox('n1troLoudness'),
-+      hint('Aus: immer 100 % - kein Leiserwerden ab dem 2. Lied, kein Sprung beim Spulen | Gilt nach App-Neustart')
++      hint('Aus: immer 100 % - kein Leiserwerden ab dem 2. Lied, kein Sprung beim Spulen | Gilt nach App-Neustart'),
++      createConfigCheckbox('n1troQuotaFix'),
++      hint('Meldet der TV "Speicher voll", kurz warten statt neu laden und Qualitaet runterschalten | Gilt nach App-Neustart')
 +    ]));
    
      elmContainer.appendChild(pageUITweaks);
  
-@@ -1533,6 +1546,7 @@ configAddChangeListener('hideGuestSignInPrompts', () => syncAdblockHook());
+@@ -1533,6 +1548,7 @@ configAddChangeListener('hideGuestSignInPrompts', () => syncAdblockHook());
  configAddChangeListener('hideEndcards', () => syncAdblockHook());
  // Max Thumbnail Quality rewrites URLs inside the same JSON.parse hook.
  configAddChangeListener('upgradeThumbnails', () => syncAdblockHook());

@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.27 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.28 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -783,20 +783,143 @@
   }
 
   // ---------------------------------------------------------------------
-  // "Speicher voll" (nur mit Infokasten): TV lehnt neue Videodaten ab.
-  // Ohne Infokasten wird hier nichts veraendert.
+  // "Speicher voll": der TV lehnt neue Videodaten ab (QuotaExceededError).
+  // YouTube laedt dann neu und schaltet die Qualitaet runter. Speicher-voll-Schutz
+  // (Menue, Standard an): den Block festhalten und alle 0,25 s erneut anhaengen,
+  // bis der TV den schon gesehenen Abschnitt selbst freigegeben hat. Solange gilt
+  // der Puffer als "beschaeftigt" (updating), YouTube wartet einfach.
   // ---------------------------------------------------------------------
-  stats.quota = 0; stats.quotaAt = '';
-  if (showInfo && w.SourceBuffer && w.SourceBuffer.prototype && typeof w.SourceBuffer.prototype.appendBuffer === 'function') {
+  var QUOTA_FIX = menuCfg.n1troQuotaFix !== false;
+  var QWAIT_STUCK = 10000;                         // so lange ohne Fortschritt -> aufgeben
+  var MIN_PIECE = 524288;                          // kleinstes Teilstueck beim Nachschieben
+  stats.quota = 0; stats.quotaAt = ''; stats.qDef = 0; stats.qOk = 0; stats.qMax = 0; stats.qGive = 0; stats.qNow = 0; stats.qParts = 0;
+  var SBP = w.SourceBuffer && w.SourceBuffer.prototype;
+  var MSP = w.MediaSource && w.MediaSource.prototype;
+  if ((QUOTA_FIX || showInfo) && SBP && typeof SBP.appendBuffer === 'function') {
     (function () {
-      var oAppend = w.SourceBuffer.prototype.appendBuffer;
-      w.SourceBuffer.prototype.appendBuffer = function () {
+      var oAppend = SBP.appendBuffer, oAbort = SBP.abort, oRemove = SBP.remove;
+      var updDesc = Object.getOwnPropertyDescriptor(SBP, 'updating');
+      var canDefer = QUOTA_FIX && updDesc && typeof updDesc.get === 'function';
+      function isQuota(e) { return !!e && (e.name === 'QuotaExceededError' || e.code === 22); }
+      function fire(sb, type) {
+        setTimeout(function () { try { sb.dispatchEvent(new Event(type)); } catch (e) {} }, 0);
+      }
+      function mediaTime() {
+        var v = d.querySelector('video');
+        return v ? { t: v.currentTime || 0, p: !!v.paused } : { t: 0, p: true };
+      }
+      function copyData(data) {
+        if (data instanceof ArrayBuffer) return new Uint8Array(data.slice(0));
+        if (data && data.buffer instanceof ArrayBuffer) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice(0);
+        return null;
+      }
+      function dropQ(sb) {
+        var q = sb.__n1q;
+        if (!q) return;
+        clearTimeout(q.timer); sb.__n1q = null; stats.qNow--;
+      }
+      // Eigene Waechter zuerst am Puffer (vor YouTube): Zwischenstuecke still anhaengen
+      function guard(sb) {
+        if (sb.__n1g) return;
+        sb.__n1g = 1; sb.__n1sup = 0;
+        function g(e) {
+          if (!sb.__n1sup) return;
+          e.stopImmediatePropagation();
+          if (e.type === 'updateend') { sb.__n1sup = 0; setTimeout(function () { retry(sb); }, 0); }
+        }
+        sb.addEventListener('updatestart', g, false);
+        sb.addEventListener('update', g, false);
+        sb.addEventListener('updateend', g, false);
+        sb.addEventListener('error', function () { if (sb.__n1sup) { sb.__n1sup = 0; dropQ(sb); } }, false);
+      }
+      function retry(sb) {
+        var q = sb.__n1q;
+        if (!q) return;
+        var rest = q.d.length - q.off, size = rest, ok = false, hard = false;
+        if (rest <= 0) { dropQ(sb); return; }
+        for (;;) {
+          try { oAppend.call(sb, (q.off === 0 && size === rest) ? q.d : q.d.subarray(q.off, q.off + size)); ok = true; break; }
+          catch (e) {
+            if (!isQuota(e)) { hard = true; break; }               // Puffer weg/geschlossen
+            if (!sb.__n1g || size <= MIN_PIECE) break;
+            size = Math.max(MIN_PIECE, Math.floor(size / 2));
+          }
+        }
+        if (hard) { dropQ(sb); return; }
+        var now = Date.now();
+        if (ok) {
+          q.prog = now;
+          if (size >= rest) {                                       // Rest drin: dieses updateend geht an YouTube
+            sb.__n1q = null; stats.qNow--; stats.qOk++;
+            if (now - q.t0 > stats.qMax) stats.qMax = now - q.t0;
+            return;
+          }
+          q.off += size; stats.qParts++;
+          sb.__n1sup = 1;                                           // weiter nach dem (stillen) updateend
+          return;
+        }
+        var m = mediaTime();
+        if (m.p || m.t !== q.mt) { q.mt = m.t; q.prog = now; }      // Pause zaehlt nicht als haengen
+        if (now - q.prog < QWAIT_STUCK) { q.timer = setTimeout(function () { retry(sb); }, 250); return; }
+        // Kein Platz trotz Wiedergabe: aufgeben, YouTube verkleinert dann selbst den Puffer
+        dropQ(sb); stats.qGive++;
+        try { if (!sb.__n1qf) { sb.isQuotaExceededError = function () { return !!this.__n1qe; }; sb.__n1qf = 1; } } catch (e2) {}
+        sb.__n1qe = true;
+        fire(sb, 'error'); fire(sb, 'updateend');
+        setTimeout(function () { sb.__n1qe = false; }, 200);
+      }
+      function defer(sb, data) {
+        var c;
+        try { c = copyData(data); } catch (e) { c = null; }
+        if (!c || !c.length) return false;
+        if (!sb.__n1upd) {
+          try {
+            Object.defineProperty(sb, 'updating', { configurable: true, enumerable: true,
+              get: function () { return !!this.__n1q || updDesc.get.call(this); } });
+            sb.__n1upd = 1;
+          } catch (e) { return false; }
+        }
+        var m = mediaTime();
+        sb.__n1q = { d: c, off: 0, t0: Date.now(), prog: Date.now(), mt: m.t, timer: 0 };
+        stats.qDef++; stats.qNow++;
+        sb.__n1q.timer = setTimeout(function () { retry(sb); }, 0);
+        return true;
+      }
+      if (canDefer && MSP && typeof MSP.addSourceBuffer === 'function') {
+        var oAdd = MSP.addSourceBuffer;
+        MSP.addSourceBuffer = function () {
+          var sb = oAdd.apply(this, arguments);
+          try { guard(sb); } catch (e) {}
+          return sb;
+        };
+      }
+      SBP.appendBuffer = function (data) {
         try { return oAppend.apply(this, arguments); }
         catch (e) {
-          if (e && (e.name === 'QuotaExceededError' || e.code === 22)) { stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = hms(stats.quotaT); }
+          if (isQuota(e)) {
+            stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = hms(stats.quotaT);
+            if (canDefer && !this.__n1q && defer(this, data)) return;
+          }
           throw e;
         }
       };
+      if (canDefer && typeof oAbort === 'function') {
+        SBP.abort = function () {
+          var q = this.__n1q, busy = false;
+          try { busy = updDesc.get.call(this); } catch (e) {}
+          if (q) dropQ(this);
+          this.__n1sup = 0;                                         // Ereignisse vom echten abort an YouTube
+          var r = oAbort.apply(this, arguments);
+          if (q && !busy) { fire(this, 'abort'); fire(this, 'updateend'); }
+          return r;
+        };
+      }
+      if (canDefer && typeof oRemove === 'function') {
+        SBP.remove = function () {
+          if (this.__n1q) throw new DOMException('SourceBuffer is updating', 'InvalidStateError');
+          return oRemove.apply(this, arguments);
+        };
+      }
     })();
   }
   hookProp(w.HTMLIFrameElement, 'src', mapAsset);
@@ -973,7 +1096,9 @@
       '\nStandbild: ' + vd.freeze + (vd.fsnap ? ' | letztes: ' + vd.fsnap : '') +
       '\nVideo-Anfragen: Abbrueche ' + mStat.abort + ' | Fehler ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') + ' | Neu geladen ' + vd.loads +
-      '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') + ' | JS-Speicher ' + memInfo();
+      '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') + ' | JS-Speicher ' + memInfo() +
+        '\nSpeicher-Schutz: ' + (QUOTA_FIX ? 'abgefangen ' + stats.qDef + ' | angehaengt ' + stats.qOk + ' | Teilstuecke ' + stats.qParts + ' | laengste Wartezeit ' + (stats.qMax / 1000).toFixed(1) + ' s' +
+          (stats.qNow > 0 ? ' | wartet gerade' : '') + (stats.qGive ? ' | aufgegeben ' + stats.qGive : '') : 'aus');
   }
   var started = Date.now(), box = null, boxTimer = null;
   function showBox() {
