@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.35 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.34 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -733,7 +733,6 @@
     if (LOUD_OFF && (r = patchLoud(out))) { out = r; lastPatch.loud = true; }
     if ((r = patchQuota(out))) { out = r; lastPatch.quota = true; }
     stats.quotaP = lastPatch.quota ? 'abwarten' : 'Stelle nicht gefunden';
-    if (lastPatch.quota) quotaPatched = true;
     return (lastPatch.buf || lastPatch.loud || lastPatch.quota) ? out : null;
   }
   w.__n1troPatchPlayerJs = patchPlayerJs;
@@ -807,243 +806,21 @@
   }
 
   // ---------------------------------------------------------------------
-  // Gesehenes bis zum letzten Keyframe freigeben - nur wenn der TV "Speicher voll"
-  // meldet. Der TV haelt oft viele Sekunden schon gesehenes Video fest (bis 15 s),
-  // dann bleibt fuer neues Video kaum Platz. Geschnitten wird NUR vor dem Keyframe,
-  // mit dem der gerade laufende Abschnitt beginnt - das wird nie mehr gebraucht.
-  // Ablauf: Player haengt an -> TV meldet voll -> wir entfernen Gesehenes, der Player
-  // bekommt "voll" und wartet (Player-Patch) -> nach dem Entfernen klappt sein
-  // naechster Versuch. Ereignisse unseres Entfernens sieht der Player nicht; ruft er
-  // waehrenddessen etwas auf, wird es kurz zurueckgestellt.
+  // "Speicher voll" (nur mit Infokasten): TV lehnt neue Videodaten ab.
+  // Ohne Infokasten wird hier nichts veraendert.
   // ---------------------------------------------------------------------
-  stats.quota = 0; stats.quotaAt = ''; stats.trimN = 0; stats.trimS = 0; stats.trimLast = ''; stats.trimNo = ''; stats.kf = 0; stats.fake = 0;
-  var quotaPatched = false, trimOk = false, lastVidSb = null;
-  w.__n1troTestTrim = function () { quotaPatched = true; };       // nur fuer PC-Tests
-  (function () {
-    var MS = w.MediaSource, SB = w.SourceBuffer;
-    if (!MS || !SB || !MS.prototype.addSourceBuffer || !SB.prototype.appendBuffer || !SB.prototype.remove) return;
-    var SBP = SB.prototype, MSP = MS.prototype;
-    var oAdd = MSP.addSourceBuffer, oAppend = SBP.appendBuffer, oRemove = SBP.remove, oAbort = SBP.abort, oEos = MSP.endOfStream;
-    var dUpd = Object.getOwnPropertyDescriptor(SBP, 'updating');
-    function realUpd(sb) { try { return dUpd ? dUpd.get.call(sb) : sb.updating; } catch (e) { return false; } }
-    function isQuota(e) { return e && (e.name === 'QuotaExceededError' || e.code === 22); }
-    function fakeQuota() {
-      stats.fake++;
-      return new DOMException('N1TR0: Platz wird frei gemacht', 'QuotaExceededError');
-    }
-    // MediaSource -> <video> (fuer die Abspielzeit)
-    if (w.URL && URL.createObjectURL) {
-      var oCreate = URL.createObjectURL;
-      URL.createObjectURL = function (obj) {
-        var u = oCreate.apply(URL, arguments);
-        try { if (obj instanceof MS) obj.__n1url = u; } catch (e) {}
-        return u;
+  stats.quota = 0; stats.quotaAt = '';
+  if (showInfo && w.SourceBuffer && w.SourceBuffer.prototype && typeof w.SourceBuffer.prototype.appendBuffer === 'function') {
+    (function () {
+      var oAppend = w.SourceBuffer.prototype.appendBuffer;
+      w.SourceBuffer.prototype.appendBuffer = function () {
+        try { return oAppend.apply(this, arguments); }
+        catch (e) {
+          if (e && (e.name === 'QuotaExceededError' || e.code === 22)) { stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = hms(stats.quotaT); }
+          throw e;
+        }
       };
-    }
-    function videoFor(ms) {
-      var vids = d.getElementsByTagName('video'), one = null, n = 0;
-      for (var i = 0; i < vids.length; i++) {
-        var v = vids[i];
-        if (ms && ms.__n1url && (v.src === ms.__n1url || v.currentSrc === ms.__n1url)) return v;
-        if (v.readyState > 0) { one = v; n++; }
-      }
-      return n === 1 ? one : null;
-    }
-    // Waehrend wir entfernen: Werte, die der Player setzt, kurz zurueckstellen
-    var PROPS = {}, propsOk = true;
-    ['timestampOffset', 'appendWindowStart', 'appendWindowEnd', 'mode'].forEach(function (k) {
-      var ds = Object.getOwnPropertyDescriptor(SBP, k);
-      if (!ds || !ds.get || !ds.set || !ds.configurable) { if (k !== 'mode') propsOk = false; return; }
-      PROPS[k] = ds;
-      Object.defineProperty(SBP, k, {
-        configurable: true, enumerable: ds.enumerable,
-        get: function () { var df = this.__n1def; return df && df.hasOwnProperty(k) ? df[k] : ds.get.call(this); },
-        set: function (v) { if (this.__n1trim) { (this.__n1def || (this.__n1def = {}))[k] = v; return; } ds.set.call(this, v); }
-      });
-    });
-    if (dUpd && dUpd.get && dUpd.configurable && propsOk) {
-      Object.defineProperty(SBP, 'updating', {
-        configurable: true, enumerable: dUpd.enumerable,
-        get: function () { return this.__n1trim ? !!this.__n1qr : dUpd.get.call(this); }
-      });
-      trimOk = true;
-    }
-    // Keyframes aus den WebM-Daten lesen (Cluster-Anfang mit Keyframe)
-    function vint(b, p) {
-      if (p >= b.length) return null;
-      var first = b[p], len = 1, mask = 0x80;
-      while (len <= 8 && !(first & mask)) { len++; mask >>= 1; }
-      if (len > 8 || p + len > b.length) return null;
-      var v = first & (mask - 1), all = v === mask - 1;
-      for (var i = 1; i < len; i++) { v = v * 256 + b[p + i]; if (b[p + i] !== 255) all = false; }
-      return [v, len, all];
-    }
-    function uint(b, p, n) { var v = 0; for (var i = 0; i < n; i++) v = v * 256 + b[p + i]; return v; }
-    function addKf(sb, t) {
-      var kf = sb.__n1kf || (sb.__n1kf = []), i = kf.length;
-      for (var j = 0; j < kf.length; j++) { if (Math.abs(kf[j] - t) < 0.0005) return; }
-      while (i > 0 && kf[i - 1] > t) i--;
-      kf.splice(i, 0, t); stats.kf++;
-      if (kf.length > 200) kf.splice(0, kf.length - 200);
-    }
-    function clusterKf(sb, b, p, end) {                      // p = Inhalt des Clusters
-      var tc = null;
-      for (var k = 0; k < 6 && p < end - 4; k++) {
-        var id = b[p];
-        if (id === 0xE7) {                                    // Timecode
-          var ts = vint(b, p + 1); if (!ts || ts[0] < 1 || ts[0] > 8) return;
-          tc = uint(b, p + 1 + ts[1], ts[0]); p += 1 + ts[1] + ts[0]; continue;
-        }
-        if (id === 0xA7 || id === 0xAB || id === 0xBF || id === 0xEC) {   // Position, PrevSize, CRC, Void
-          var es = vint(b, p + 1); if (!es || es[2]) return; p += 1 + es[1] + es[0]; continue;
-        }
-        if (id !== 0xA3 || tc === null) return;              // nur SimpleBlock nach Timecode
-        var bs = vint(b, p + 1); if (!bs) return;
-        var q = p + 1 + bs[1], tn = vint(b, q); if (!tn) return;
-        q += tn[1];
-        if (q + 2 >= b.length) return;
-        var rel = (b[q] << 8) | b[q + 1]; if (rel & 0x8000) rel -= 0x10000;
-        if (!(b[q + 2] & 0x80)) return;                       // erster Block kein Keyframe
-        addKf(sb, (tc + rel) * (sb.__n1tcs || 0.001) + (sb.timestampOffset || 0));
-        return;
-      }
-    }
-    function noteSegment(sb, data) {
-      var b;
-      try { b = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength); } catch (e) { return; }
-      if (b.length < 16) return;
-      if (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) {   // Init-Segment: neues Format
-        sb.__n1kf = [];
-        for (var i = 0, lim = Math.min(b.length - 8, 16384); i < lim; i++) {
-          if (b[i] === 0x2A && b[i + 1] === 0xD7 && b[i + 2] === 0xB1) {
-            var s1 = vint(b, i + 3);
-            if (s1 && s1[0] >= 1 && s1[0] <= 8) sb.__n1tcs = uint(b, i + 3 + s1[1], s1[0]) / 1e9;
-            break;
-          }
-        }
-        return;
-      }
-      var p = 0;
-      for (var n = 0; n < 64 && p < b.length - 12; n++) {   // alle Cluster in diesem Stueck
-        if (!(b[p] === 0x1F && b[p + 1] === 0x43 && b[p + 2] === 0xB6 && b[p + 3] === 0x75)) return;
-        var cs = vint(b, p + 4); if (!cs) return;
-        var body = p + 4 + cs[1], end = cs[2] ? b.length : Math.min(b.length, body + cs[0]);
-        clusterKf(sb, b, body, end);
-        if (cs[2]) return;
-        p = body + cs[0];
-      }
-    }
-    MSP.addSourceBuffer = function (type) {
-      var sb = oAdd.apply(this, arguments);
-      try {
-        sb.__n1ms = this;
-        if (/^video\//i.test(String(type))) sb.__n1vid = 1;
-        var evs = ['updatestart', 'update', 'updateend', 'abort', 'error'];
-        for (var i = 0; i < evs.length; i++) sb.addEventListener(evs[i], onOwn, false);   // laeuft vor dem Player
-      } catch (e) {}
-      return sb;
-    };
-    function onOwn(e) {
-      if (!this.__n1trim) return;
-      try { e.stopImmediatePropagation(); } catch (x) {}
-      if (e.type === 'updateend') finishTrim(this);
-    }
-    function finishTrim(sb) {
-      sb.__n1trim = false;
-      var df = sb.__n1def; sb.__n1def = null;
-      if (df) for (var k in df) if (df.hasOwnProperty(k) && PROPS[k]) { try { PROPS[k].set.call(sb, df[k]); } catch (e) {} }
-      var q = sb.__n1qr; sb.__n1qr = null;
-      if (q) {                                                // Player-Entfernen nachholen (seine Ereignisse sieht er)
-        try { oRemove.call(sb, q[0], q[1]); }
-        catch (e) { setTimeout(function () { try { sb.dispatchEvent(new Event('updateend')); } catch (x) {} }, 0); }
-      }
-    }
-    function startTrim(sb) {
-      var ms = sb.__n1ms;
-      if (!trimOk || !quotaPatched) { stats.trimNo = 'aus (Player-Patch fehlt)'; return; }
-      if (!ms || ms.readyState !== 'open') return;
-      var v = videoFor(ms);
-      if (!v || v.seeking || v.readyState < 2) { stats.trimNo = 'Video nicht bereit'; return; }
-      var t = v.currentTime, b, s0;
-      try { b = sb.buffered; if (!b.length) return; s0 = b.start(0); } catch (e) { return; }
-      var kf = sb.__n1kf || [], best = -1;
-      for (var i = 0; i < kf.length; i++) if (kf[i] <= t - 0.1 && kf[i] > best) best = kf[i];
-      if (best < 0) { stats.trimNo = 'kein Keyframe hinter ' + t.toFixed(1); return; }
-      var end = best - 0.01;
-      if (end - s0 < 1) { stats.trimNo = 'nur ' + Math.max(0, end - s0).toFixed(1) + ' s vor dem Keyframe'; return; }
-      try { sb.__n1trim = true; oRemove.call(sb, s0, end); }
-      catch (e) { sb.__n1trim = false; stats.trimNo = 'Fehler ' + (e && e.name); return; }
-      stats.trimN++; stats.trimS += end - s0; stats.trimLast = (end - s0).toFixed(1) + ' s'; stats.trimNo = '';
-    }
-    SBP.appendBuffer = function (data) {
-      var sb = this;
-      if (sb.__n1trim) throw fakeQuota();                     // wir raeumen gerade -> Player wartet kurz
-      if (sb.__n1vid) { lastVidSb = sb; try { noteSegment(sb, data); } catch (e) {} }
-      try { return oAppend.apply(this, arguments); }
-      catch (err) {
-        if (isQuota(err)) {
-          stats.quota++; stats.quotaT = Date.now(); stats.quotaAt = hms(stats.quotaT);
-          if (sb.__n1vid) { try { startTrim(sb); } catch (x) { sb.__n1trim = false; } }
-        }
-        throw err;
-      }
-    };
-    SBP.remove = function (s, e) {
-      if (this.__n1trim) { this.__n1qr = [s, e]; return; }
-      return oRemove.apply(this, arguments);
-    };
-    if (oAbort) SBP.abort = function () {
-      if (this.__n1trim) return;                              // vom Player laeuft nichts, das abzubrechen waere
-      return oAbort.apply(this, arguments);
-    };
-    function anyTrim(ms) {
-      try { var l = ms.sourceBuffers; for (var i = 0; i < l.length; i++) if (l[i].__n1trim || l[i].__n1qr) return true; } catch (e) {}
-      return false;
-    }
-    function anyUpd(ms) {
-      try { var l = ms.sourceBuffers; for (var i = 0; i < l.length; i++) if (l[i].__n1trim || realUpd(l[i])) return true; } catch (e) {}
-      return false;
-    }
-    if (oEos) MSP.endOfStream = function () {
-      var ms = this, a = arguments;
-      if (!anyTrim(ms)) return oEos.apply(ms, a);
-      (function again(n) {
-        setTimeout(function () {
-          if (anyUpd(ms) && n < 100) { again(n + 1); return; }
-          try { oEos.apply(ms, a); } catch (e) {}
-        }, 50);
-      })(0);
-    };
-    var dDur = Object.getOwnPropertyDescriptor(MSP, 'duration');
-    if (dDur && dDur.get && dDur.set && dDur.configurable) Object.defineProperty(MSP, 'duration', {
-      configurable: true, enumerable: dDur.enumerable,
-      get: function () { return this.__n1dur !== undefined ? this.__n1dur : dDur.get.call(this); },
-      set: function (v) {
-        var ms = this;
-        if (!anyTrim(ms)) { ms.__n1dur = undefined; dDur.set.call(ms, v); return; }
-        ms.__n1dur = v;
-        (function again(n) {
-          setTimeout(function () {
-            if (anyUpd(ms) && n < 100) { again(n + 1); return; }
-            var x = ms.__n1dur; ms.__n1dur = undefined;
-            if (x !== undefined) { try { dDur.set.call(ms, x); } catch (e) {} }
-          }, 50);
-        })(0);
-      }
-    });
-  })();
-  function trimInfo() {
-    var sb = lastVidSb, kf = sb && sb.__n1kf, gap = '';
-    if (kf && kf.length > 2) {
-      var g = [];
-      for (var i = Math.max(1, kf.length - 12); i < kf.length; i++) g.push(kf[i] - kf[i - 1]);
-      g.sort(function (a, b) { return a - b; });
-      gap = ', Abstand ~' + g[g.length >> 1].toFixed(1) + ' s';
-    }
-    return '\nGesehenes frei: ' + (trimOk && quotaPatched ? stats.trimN + 'x, ' + stats.trimS.toFixed(0) + ' s' +
-      (stats.trimLast ? ' (zuletzt ' + stats.trimLast + ')' : '') : 'aus') +
-      (stats.trimNo ? ' | zuletzt nicht: ' + stats.trimNo : '') + ' | Keyframes: ' + stats.kf + gap +
-      (stats.fake ? ' | gewartet ' + stats.fake + 'x' : '');
+    })();
   }
   hookProp(w.HTMLIFrameElement, 'src', mapAsset);
 
@@ -1220,7 +997,7 @@
       '\nVideo-Anfragen: Abbrueche ' + mStat.abort + ' | Fehler ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') + ' | Neu geladen ' + vd.loads +
       '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') +
-      ' | ' + (stats.quotaP || 'wartet') + ': ' + stats.qEp + 'x' + (stats.qGive ? ', aufgegeben ' + stats.qGive : '') + ' | JS-Speicher ' + memInfo() + trimInfo();
+      ' | ' + (stats.quotaP || 'wartet') + ': ' + stats.qEp + 'x' + (stats.qGive ? ', aufgegeben ' + stats.qGive : '') + ' | JS-Speicher ' + memInfo();
   }
   var started = Date.now(), box = null, boxTimer = null;
   function showBox() {
