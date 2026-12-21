@@ -129,7 +129,7 @@ index e2c3c76..5604a3e 100644
  
  // Register shortcut keys 0-9
 diff --git a/src/ui.js b/src/ui.js
-index 707caea..3160172 100644
+index 707caea..b7c6504 100644
 --- a/src/ui.js
 +++ b/src/ui.js
 @@ -1,7 +1,7 @@
@@ -154,7 +154,7 @@ index 707caea..3160172 100644
 +      createConfigCheckbox('n1troInfoBox'),
 +      hint('Zeigt unten links Verbindung, Fehler und Verlauf an | Gilt nach App-Neustart'),
 +      createCycleControl('n1troBuffer4k', configGetDesc('n1troBuffer4k'), Object.keys(n1troBuffer4kModes), n1troBuffer4kModes),
-+      hint('Obergrenze fuer 1440p/4K - die App passt den Vorrat selbst an die Datenrate des Videos und den Speicher des TVs an | Gilt nach App-Neustart'),
++      hint('Vorrat fuer 1440p/4K | Zeigt der Infokasten "Speicher voll" ueber 0: zurueck auf Standard | Gilt nach App-Neustart'),
 +      createConfigCheckbox('n1troLoudness'),
 +      hint('Aus: immer 100 % - kein Leiserwerden ab dem 2. Lied, kein Sprung beim Spulen | Gilt nach App-Neustart')
 +    ]));
