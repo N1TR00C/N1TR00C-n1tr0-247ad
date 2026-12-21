@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.42 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.43 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -716,15 +716,25 @@
     if (!m || m.length !== 1) return null;                                 // genau einmal
     return js.replace(QUOTA_RE, 'function $1(a){if(window.__n1Q&&window.__n1Q())return!1;$2}');
   }
-  var qFirst = 0, qLast = 0;
-  stats.qEp = 0; stats.qGive = 0;
+  // Abwarten hilft nur, wenn das Video weiterlaeuft (oder pausiert Vorrat hat).
+  // Steht es ohne Vorrat (z.B. Start eines neuen Videos), nach 3 s YouTube machen lassen.
+  var qFirst = 0, qLast = 0, qMoveT = -1, qMoveAt = 0, qEnd = false;
+  stats.qEp = 0; stats.qGive = 0; stats.qStuck = 0;
+  function n1MainVideo() {
+    var vs = d.getElementsByTagName('video');
+    for (var i = 0; i < vs.length; i++) if (vs[i].readyState > 0 || vs[i].currentSrc) return vs[i];
+    return vs[0] || null;
+  }
   w.__n1Q = function () {
-    var now = Date.now();
-    if (!qFirst || now - qLast > 3000) { qFirst = now; stats.qEp++; }   // neuer Speicher-voll-Fall
+    var now = Date.now(), v = n1MainVideo(), t = v ? v.currentTime : -1;
+    if (!qFirst || now - qLast > 3000) { qFirst = now; qMoveT = t; qMoveAt = now; qEnd = false; stats.qEp++; }   // neuer Speicher-voll-Fall
     qLast = now;
     w.__n1Q.lastFull = now;
+    if (t !== qMoveT) { qMoveT = t; qMoveAt = now; }                   // Video laeuft weiter -> Platz wird frei
+    else if (v && v.paused && aheadOf(v) >= 1) qMoveAt = now;          // pausiert mit Vorrat: Warten schadet nicht
+    if (now - qMoveAt >= 3000) { if (!qEnd) { qEnd = true; stats.qStuck++; } return false; }   // steht: YouTube-Original
     if (now - qFirst < 20000) return true;                              // abwarten, gleich nochmal
-    stats.qGive++;
+    if (!qEnd) { qEnd = true; stats.qGive++; }
     return false;                                                       // > 20 s: YouTube-Original
   };
   // Nur die Groesse fuer YouTubes automatische Auswahl und SABR aendern.
@@ -880,6 +890,62 @@
     return n ? js : null;
   }
   // ---------------------------------------------------------------------
+  // Sicherheitsnetz Musik: Kabuki bricht ein Lied mit "Unknown Audio Playback
+  // Warning: buffering timeout" ab, wenn es zu lange laedt. Wir geben bis zu
+  // 15 s Nachfrist: laeuft das Lied an, keine Meldung - sonst die normale Meldung.
+  // Kabuki legt die Funktion spaeter an; ein einmaliger Setter faengt sie ab.
+  // ---------------------------------------------------------------------
+  (function () {
+    var KEY = 'triggerAudioPlaybackWarning';
+    function srcOf(v) { return v.currentSrc || v.getAttribute('src') || ''; }
+    function wrap(orig) {
+      var busy = false;
+      return function (reason) {
+        var self = this, args = arguments, v = n1MainVideo();
+        if (String(reason).indexOf('buffering') < 0 || !v) return orig.apply(self, args);
+        if (busy) return;                                               // Nachfrist laeuft schon
+        var t0 = v.currentTime, src0 = srcOf(v), n = 0;
+        busy = true;
+        stats.apwN = (stats.apwN || 0) + 1;
+        stats.apwAt = hms(Date.now()) + ', Vorrat ' + aheadOf(v).toFixed(1) + ' s' +
+          (w.__n1Q.lastFull && Date.now() - w.__n1Q.lastFull < 30000 ? ', Speicher voll' : '');
+        (function check() {
+          var v2 = n1MainVideo();
+          if (!v2 || v2 !== v || srcOf(v2) !== src0) { busy = false; return; }   // zurueck/anderes Video
+          if (v2.currentTime > t0 + 0.5) { busy = false; stats.apwOk = (stats.apwOk || 0) + 1; return; }
+          if (++n >= 15) { busy = false; stats.apwFail = (stats.apwFail || 0) + 1; try { orig.apply(self, args); } catch (e) {} return; }
+          setTimeout(check, 1000);
+        })();
+      };
+    }
+    try {
+      if (Object.getOwnPropertyDescriptor(Object.prototype, KEY)) return;
+      Object.defineProperty(Object.prototype, KEY, {
+        configurable: true,
+        get: function () { return undefined; },
+        set: function (fn) {
+          try { delete Object.prototype[KEY]; } catch (e) {}
+          Object.defineProperty(this, KEY, { value: typeof fn === 'function' ? wrap(fn) : fn, writable: true, configurable: true, enumerable: true });
+          stats.apwHook = true;
+        }
+      });
+    } catch (e) {}
+  })();
+  // ---------------------------------------------------------------------
+  // Musik nach 4K (seit Player e03ac44d): YouTube nimmt Lieder (ATV) von der
+  // Wiederverwendung des Videospeichers aus - gedacht fuer Nur-Ton. Bei uns laufen
+  // Lieder aber als Video. Folge: der alte 4K-Videospeicher bleibt liegen, das Lied
+  // kommt nicht in Gang -> "buffering timeout", bis ein normales Video ihn freigibt.
+  // Loesung: Lieder, die bei uns als Video laufen, wie normale Videos behandeln.
+  // ---------------------------------------------------------------------
+  w.__n1Atv = function () { stats.atvN = (stats.atvN || 0) + 1; return true; };
+  var ATV_MSE_RE = /(\.[\w$]+=function\(\)\{return this\.qa\(\)\.j\.ea\([\w$]+\)&&!this\.videoData\.isLivePlayback&&[^{}]{0,200}?&&!\(this\.qa\(\)\.j\.ea\([\w$]+\)&&\()this\.videoData\.musicVideoType==="MUSIC_VIDEO_TYPE_ATV"\|\|/g;
+  function patchAtvMse(js) {
+    var m = js.match(ATV_MSE_RE);
+    if (!m || m.length !== 1) return null;                                 // genau einmal
+    return js.replace(ATV_MSE_RE, '$1(this.videoData.musicVideoType==="MUSIC_VIDEO_TYPE_ATV"&&!(window.__n1Atv&&window.__n1Atv()))||');
+  }
+  // ---------------------------------------------------------------------
   // Auto-4K-Auswahl (aus 0.7.39), jetzt unabhaengig von YouTubes Umbenennungen:
   // Alle internen Namen werden beim Laden aus dem Player selbst ermittelt.
   // Nur bei "Automatisch", VP9 ohne HDR bis 30 Bilder/s, mind. 10 s Vorrat und
@@ -1001,7 +1067,8 @@
     if ((r = patchAutoSize(out))) { out = r; lastPatch.autoSize = true; }
     else if ((r = patchViewport(out))) { out = r; lastPatch.autoSize = true; lastPatch.viewport = true; }
     if ((r = patchAudioOnly(out))) { out = r; lastPatch.audioOnly = true; }
-    stats.aoP = lastPatch.audioOnly ? 'als Video' : 'Stelle nicht gefunden';
+    if (lastPatch.audioOnly && (r = patchAtvMse(out))) { out = r; lastPatch.atvMse = true; }
+    stats.aoP = lastPatch.audioOnly ? 'als Video' + (lastPatch.atvMse ? ' (Speicher wie Video)' : '') : 'Stelle nicht gefunden';
     if (lastPatch.autoSize && lastPatch.quota && (r = patchAutoFormats(out))) { out = r; lastPatch.autoFormats = true; }
     else if (lastPatch.autoSize && lastPatch.quota && (r = patchAutoFormats2(out))) { out = r; lastPatch.autoFormats = true; }
     stats.autoP = lastPatch.autoSize ? (lastPatch.autoFormats ? 'bis 4K' : 'Fenster 4K') : 'Stelle nicht gefunden';
@@ -1297,7 +1364,9 @@
       '\nVideo-Anfragen: Abbrueche ' + mStat.abort + ' | Fehler ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') + ' | Neu geladen ' + vd.loads +
       '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') +
-      ' | ' + (stats.quotaP || 'wartet') + ': ' + stats.qEp + 'x' + (stats.qGive ? ', aufgegeben ' + stats.qGive : '') + ' | JS-Speicher ' + memInfo();
+      ' | ' + (stats.quotaP || 'wartet') + ': ' + stats.qEp + 'x' + (stats.qGive ? ', aufgegeben ' + stats.qGive : '') + (stats.qStuck ? ', stand ' + stats.qStuck : '') + ' | JS-Speicher ' + memInfo() +
+      '\nMusik-Nachfrist: ' + (stats.apwHook ? (stats.apwN ? stats.apwN + 'x (lief an ' + (stats.apwOk || 0) + ', Meldung ' + (stats.apwFail || 0) + ', letzte ' + stats.apwAt + ')' : 'bereit') : 'wartet') +
+      ' | Lieder wie Video: ' + (stats.atvN || 0) + 'x';
   }
   var started = Date.now(), box = null, boxTimer = null;
   function showBox() {
@@ -1317,7 +1386,7 @@
     }
     if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
-      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Auto: ' + (stats.autoP || 'wartet') + (stats.af4 ? ' 4K-Wahl ' + stats.af4 + 'x' : '') + (stats.afSpeed ? ' (Leitung ' + (stats.afSpeed * 8 / 1e6).toFixed(0) + ' / 4K braucht ' + (stats.afRate * 8 * 1.35 / 1e6).toFixed(0) + ' Mbit/s)' : '') + ', Musik: ' + (stats.aoP || 'wartet') + (stats.aoN ? ' (' + stats.aoN + 'x)' : '') + ', Leistungssperre ' + (stats.perfP || 'wartet') + ' (' + stats.perfCap + ') | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
+      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Auto: ' + (stats.autoP || 'wartet') + (stats.af4 ? ' 4K-Wahl ' + stats.af4 + 'x' : '') + (stats.afSpeed ? ' (Leitung ' + (stats.afSpeed * 8 / 1e6).toFixed(0) + ' / 4K braucht ' + (stats.afRate * 8 * 1.35 / 1e6).toFixed(0) + ' Mbit/s)' : '') + ', Musik: ' + (stats.aoP || 'wartet') + (stats.aoN ? ' ' + stats.aoN + 'x' : '') + ', Leistungssperre ' + (stats.perfP || 'wartet') + ' (' + stats.perfCap + ') | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
