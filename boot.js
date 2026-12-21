@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.27 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.32 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -148,6 +148,34 @@
       stats.loud++;
       return JSON.stringify(o);
     } catch (e) { return text; }
+  }
+  // Nur lesen: Welche Ladewege bietet YouTube fuer das Video an?
+  // SABR-Adresse vorhanden? Haben die Formate direkte Links (alter Ladeweg mit kleinen Stuecken)?
+  stats.fmt = '';
+  function fmtCheck(o) {
+    var i;
+    if (!o || typeof o !== 'object') return;
+    if (o.length && typeof o !== 'string') { for (i = 0; i < o.length; i++) fmtCheck(o[i]); return; }
+    if (o.playerResponse) fmtCheck(o.playerResponse);
+    var sd = o.streamingData;
+    if (!sd) return;
+    var af = sd.adaptiveFormats || [], url = 0, ciph = 0, idx = 0, top = null;
+    for (i = 0; i < af.length; i++) {
+      var f = af[i];
+      if (!f) continue;
+      if (f.url) url++; else if (f.signatureCipher || f.cipher) ciph++;
+      if (f.indexRange) idx++;
+      if (f.height && (!top || f.height > top.height || (f.height === top.height && (f.fps || 0) > (top.fps || 0)))) top = f;
+    }
+    var vid = (o.videoDetails && o.videoDetails.videoId) || '?';
+    stats.fmt = vid + ': SABR ' + (sd.serverAbrStreamingUrl ? 'ja' : 'nein') +
+      ' | Formate ' + af.length + ', mit Link ' + url + ', verschluesselt ' + ciph + ', mit Index ' + idx +
+      (top ? ' | Top ' + top.itag + ' ' + top.height + 'p' + (top.fps || '') + (top.url ? ' Link' : (top.signatureCipher || top.cipher) ? ' versch.' : ' ohne Link') : '');
+  }
+  function fmtText(text) { if (text && text.indexOf('streamingData') !== -1) { try { fmtCheck(nParse.call(JSON, text)); } catch (e) {} } }
+  function fmtBuf(buf) {
+    if (!w.TextDecoder || !(buf instanceof ArrayBuffer)) return;
+    try { fmtText(new TextDecoder('utf-8').decode(new Uint8Array(buf))); } catch (e) {}
   }
   function stripLoudnessBuf(buf) {                // fetch-Weg: Antwort kommt als ArrayBuffer
     if (!w.TextDecoder || !w.TextEncoder || !(buf instanceof ArrayBuffer)) return buf;
@@ -481,6 +509,7 @@
     this.status = status; this.statusText = st || ''; this._rh = hd || this._rh; this.responseURL = url || this.responseURL || this._u;
     var rt = this.responseType;
     if (rt === 'arraybuffer') {
+      if (r && PLAYER_API.test(this._u)) fmtBuf(r);
       if (LOUD_OFF && r && PLAYER_API.test(this._u)) r = stripLoudnessBuf(r);
       this.response = r;
     }
@@ -488,6 +517,7 @@
       try { this.response = new Blob([r], { type: this.getResponseHeader('content-type') || '' }); } catch (e) { this.response = null; }
     } else {
       var text = typeof r === 'string' ? r : '';
+      if (text && PLAYER_API.test(this._u)) fmtText(text);
       if (LOUD_OFF && text && PLAYER_API.test(this._u)) text = stripLoudness(text);
       if (rt === 'json') { try { this.response = text ? JSON.parse(text) : null; } catch (e) { this.response = null; } }
       else { this.responseText = text; this.response = text; }
@@ -997,6 +1027,7 @@
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
+      '\nLadewege: ' + (stats.fmt || 'noch kein Video') +
       '\nVideo (' + (stats.xhrMode ? 'XHR-Modus' : 'fetch-Modus') + '): ' + mediaInfo() + stallInfo() +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
