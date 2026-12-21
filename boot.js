@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.46 */
+/* N1TR0 YouTube lite v0.7.47 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -1195,28 +1195,41 @@
     (d.head || d.documentElement).appendChild(st);
   })();
   (function () {
-    var root = d.documentElement, on = false, gear = null, timer = null;
+    var root = d.documentElement, on = false, sel = '', timer = null, tries = 0;
+    var NAME = '[idomkey="TRANSPORT_CONTROLS_BUTTON_TYPE_PLAYBACK_SETTINGS"]';
     var st = d.createElement('style');
     st.id = 'n1tro-4k';
-    st.textContent = 'html.n1tro-4k [data-n1gear]::after{content:"4K";position:absolute;left:50%;top:50%;margin:-33px 0 0 5px;z-index:5;pointer-events:none;' +
-      'background:#f00;color:#fff;font:bold 15px/18px Roboto,Arial,sans-serif;padding:0 4px;border-radius:3px;letter-spacing:0;text-indent:0}';
     (d.head || root).appendChild(st);
     stats.k4 = 'wartet';
     function find() {
-      var g = d.querySelector('[idomkey="TRANSPORT_CONTROLS_BUTTON_TYPE_PLAYBACK_SETTINGS"]'), how = 'Name';
+      var g = d.querySelector(NAME), how = 'Name', q = NAME;
       if (!g) {
         var c = d.querySelector('[idomkey="controls"]'), b = c ? c.querySelectorAll('[aria-label]') : [];
-        for (var i = b.length - 1; i >= 0 && !g; i--) if (/einstellung|setting/i.test(b[i].getAttribute('aria-label'))) { g = b[i]; how = 'Beschriftung'; }
+        for (var i = b.length - 1; i >= 0 && !g; i--) {
+          var l = b[i].getAttribute('aria-label');
+          if (/einstellung|setting/i.test(l)) { g = b[i]; how = 'Beschriftung'; q = '[idomkey="controls"] [aria-label="' + l.replace(/["\\]/g, '\\$&') + '"]'; }
+        }
       }
-      if (!g) { stats.k4 = 'Zahnrad nicht gefunden'; return; }
-      if (gear && gear !== g) gear.removeAttribute('data-n1gear');
-      if (w.getComputedStyle(g).position === 'static') g.style.position = 'relative';
-      g.setAttribute('data-n1gear', '1');
-      gear = g; stats.k4 = 'an (' + how + ')';
+      if (!g) return false;
+      var pos = w.getComputedStyle(g).position, r = g.getBoundingClientRect();
+      sel = q;
+      st.textContent = (pos === 'absolute' || pos === 'fixed' ? '' : 'html.n1tro-4k ' + q + '{position:relative!important}\n') +
+        'html.n1tro-4k ' + q + '::after{content:"4K"!important;display:block!important;visibility:visible!important;opacity:1!important;' +
+        'position:absolute!important;left:50%;top:50%;width:auto;height:auto;margin:-25px 0 0 0;z-index:5;pointer-events:none;' +
+        'background:#f00;color:#fff;font:bold 14px/16px Roboto,Arial,sans-serif;padding:0 3px;border-radius:3px;letter-spacing:0;text-indent:0}';
+      stats.k4 = 'an (' + how + ', ' + pos + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ')';
+      return true;
     }
     function look() {
-      if (!on || timer || (gear && root.contains(gear))) return;
-      timer = setTimeout(function () { timer = null; if (on) find(); }, 400);
+      if (!on || sel || timer) return;
+      tries = 0;
+      (function next() {
+        timer = setTimeout(function () {
+          timer = null;
+          if (!on || find()) return;
+          if (++tries < 5) next(); else stats.k4 = 'Zahnrad nicht gefunden';
+        }, 300 + tries * 400);
+      })();
     }
     function check(v) {
       var is4k = !!v && (v.videoWidth >= 3840 || v.videoHeight >= 2160);
