@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.27c-hdr1 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.27 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -199,57 +199,25 @@
   function relayMain() {
     'use strict';
     var reqs = {};
-    function post(m, t) {
-      try { if (t) parent.postMessage(m, '*', t); else parent.postMessage(m, '*'); return true; }
-      catch (e) {
-        // Keine zweite 4K-Kopie erzeugen. Den Aufrufer bei Transferfehlern abschliessen.
-        if (m.t === 'done') try { parent.postMessage({ n1r: 1, id: m.id, t: 'error' }, '*'); } catch (ignore) {}
-      }
-    }
+    function post(m, t) { try { if (t) parent.postMessage(m, '*', t); else parent.postMessage(m, '*'); } catch (e) {} }
     function xhrReq(m) {
       var x = new XMLHttpRequest(); reqs[m.id] = x;
-      try { x.open(m.method, m.url, true); } catch (err) { delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'error' }); return; }
+      try { x.open(m.method, m.url, true); } catch (err) { post({ n1r: 1, id: m.id, t: 'error', msg: String(err) }); return; }
       x.responseType = (m.rt === 'arraybuffer' || m.rt === 'blob') ? 'arraybuffer' : 'text';
       if (m.timeout) x.timeout = m.timeout;
       x.withCredentials = !!m.wc;
       for (var i = 0; i < m.h.length; i++) { try { x.setRequestHeader(m.h[i][0], m.h[i][1]); } catch (z) {} }
-      var hs = false, lp = 0, sentHeaders = false;
-      var video = m.rt === 'arraybuffer' && /googlevideo\.com\/videoplayback/i.test(m.url);
-      function failed() {
-        if (!reqs[m.id]) return;
-        delete reqs[m.id];
-        post({ n1r: 1, id: m.id, t: 'error' });
-      }
-      x.onreadystatechange = function () {
-        if (x.readyState < 2 || hs || !reqs[m.id]) return;
-        hs = true;
-        try {
-          var hd = x.getAllResponseHeaders();
-          sentHeaders = post({ n1r: 1, id: m.id, t: 'head', status: x.status, st: x.statusText, hd: hd, url: x.responseURL }) && !!hd;
-        } catch (ignore) {}
-      };
-      x.onprogress = function (ev) {
-        var n = Date.now();
-        if (n - lp > 250 && reqs[m.id]) {
-          lp = n;
-          post({ n1r: 1, id: m.id, t: 'prog', l: ev.loaded, tt: ev.lengthComputable ? ev.total : 0 });
-        }
-      };
+      var hs = false, lp = 0;
+      x.onreadystatechange = function () { if (x.readyState >= 2 && !hs) { hs = true; post({ n1r: 1, id: m.id, t: 'head', status: x.status, st: x.statusText, hd: x.getAllResponseHeaders(), url: x.responseURL }); } };
+      x.onprogress = function (ev) { var n = Date.now(); if (n - lp > 250) { lp = n; post({ n1r: 1, id: m.id, t: 'prog', l: ev.loaded, tt: ev.lengthComputable ? ev.total : 0 }); } };
       x.onload = function () {
-        if (!reqs[m.id]) return;
-        try {
-          var r = x.response, sent = video && sentHeaders;
-          // head und done laufen in Reihenfolge an denselben Empfaenger.
-          // Header und lange Video-URL nur einmal an die Hauptseite senden.
-          var answer = { n1r: 1, id: m.id, t: 'done', status: x.status, st: x.statusText,
-            hd: sent ? '' : x.getAllResponseHeaders(), url: sent ? '' : x.responseURL, r: r };
-          delete reqs[m.id];
-          post(answer, (r instanceof ArrayBuffer) ? [r] : null);
-        } catch (err) { failed(); }
+        if (!reqs[m.id]) return; delete reqs[m.id];
+        var r = x.response;
+        post({ n1r: 1, id: m.id, t: 'done', status: x.status, st: x.statusText, hd: x.getAllResponseHeaders(), url: x.responseURL, r: r }, (r instanceof ArrayBuffer) ? [r] : null);
       };
-      x.onerror = x.onabort = failed;
+      x.onerror = function () { if (!reqs[m.id]) return; delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'error' }); };
       x.ontimeout = function () { if (!reqs[m.id]) return; delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'timeout' }); };
-      try { x.send(m.b == null ? null : m.b); } catch (err) { failed(); }
+      try { x.send(m.b == null ? null : m.b); } catch (err) { delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'error', msg: String(err) }); }
     }
     window.addEventListener('message', function (e) {
       if (e.source !== parent) return;
@@ -259,9 +227,7 @@
         var a = reqs[m.id]; if (a) { delete reqs[m.id]; try { a.abort(); } catch (x) {} }
         return;
       }
-      if (m.t === 'req') {
-        try { xhrReq(m); } catch (err) { delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'error' }); }
-      }
+      if (m.t === 'req') xhrReq(m);
     });
     post({ n1r: 1, t: 'ready' });
   }
@@ -302,7 +268,7 @@
       return;
     }
     var fx = relayPending[m.id];
-    if (!fx || fx._rid !== m.id) return;
+    if (!fx) return;
     if (m.t === 'head') fx._head(m.status, m.st, m.hd, m.url);
     else if (m.t === 'prog') fx._progress(m.l, m.tt);
     else if (m.t === 'done') { delete relayPending[m.id]; fx._done(m.status, m.st, m.hd, m.url, m.r); }
@@ -365,7 +331,6 @@
     this.onreadystatechange = this.onload = this.onerror = this.onabort = this.ontimeout =
       this.onloadstart = this.onloadend = this.onprogress = null;
     this._h = []; this._rh = ''; this._native = null; this._rid = 0; this._finished = false;
-    this._generation = 0; this._sending = false;
   }
   FX.UNSENT = FX.prototype.UNSENT = 0;
   FX.OPENED = FX.prototype.OPENED = 1;
@@ -385,10 +350,6 @@
   FX.prototype.dispatchEvent = function (ev) { this._fire(ev && ev.type, ev); return true; };
   FX.prototype._fire = function (type, extra) {
     var self = this;
-    // Bei jedem XHR entstehen mehrere Ereignisse. Ohne Empfaenger weder
-    // Ereignisobjekt noch Listener-Kopie anlegen.
-    var direct = self['on' + type], a = self._l[type];
-    if (typeof direct !== 'function' && (!a || !a.length)) return;
     var ev = {
       type: type, target: self, currentTarget: self, srcElement: self,
       loaded: (extra && extra.loaded) || 0, total: (extra && extra.total) || 0,
@@ -396,16 +357,10 @@
       bubbles: false, cancelable: false, defaultPrevented: false, timeStamp: Date.now(),
       preventDefault: function () {}, stopPropagation: function () {}, stopImmediatePropagation: function () {}
     };
-    var hasDirect = typeof direct === 'function';
-    var one = hasDirect ? (!a || !a.length ? direct : null) : (a && a.length === 1 ? a[0] : null);
-    if (one) {
-      try {
-        if (typeof one === 'function') one.call(self, ev);
-        else if (typeof one.handleEvent === 'function') one.handleEvent(ev);
-      } catch (singleErr) { setTimeout(function () { throw singleErr; }, 0); }
-      return;
-    }
-    var list = hasDirect ? [direct].concat(a) : a.slice();
+    var list = [];
+    if (typeof self['on' + type] === 'function') list.push(self['on' + type]);
+    var a = self._l[type];
+    if (a) list = list.concat(a);
     for (var i = 0; i < list.length; i++) {
       try {
         if (typeof list[i] === 'function') list[i].call(self, ev);
@@ -413,30 +368,11 @@
       } catch (err) { setTimeout(function () { throw err; }, 0); }
     }
   };
-  // open() kann ein laufendes XHR wiederverwenden. Spaete Antworten duerfen
-  // niemals der neuen Anfrage zugestellt werden, auch nicht aus einem Callback.
-  function detachRequest(fx) {
-    var id = fx._rid, native = fx._native;
-    fx._rid = 0; fx._native = null; fx._sending = false; fx._body = null;
-    if (fx._media) mediaEnd(fx, 0, false, 'abort');
-    if (id && relayPending[id] === fx) {
-      delete relayPending[id];
-      if (relayReady) relayPost({ n1r: 1, t: 'abort', id: id });
-      else for (var i = relayQueue.length - 1; i >= 0; i--) {
-        if (relayQueue[i][0].id === id) relayQueue.splice(i, 1);
-      }
-    }
-    if (native) try { nAbort.call(native); } catch (e) {}
-  }
   FX.prototype.open = function (method, url, async) {
-    this._generation++;
-    detachRequest(this);
-    this._retried = false; this._histPublic = false;
-    this._videoBytes = null; this._rhSrc = null; this._rhMap = null;
     this._m = String(method || 'GET').toUpperCase();
     this._u = mapUrl(typeof url === 'string' ? url : String(url), true);
     this._async = async !== false;
-    this._h = []; this._rh = ''; this._auth = false; this._histAdded = false; this._finished = false; this._aborted = false;
+    this._h = []; this._rh = ''; this._auth = false; this._histAdded = false; this._histPublic = false; this._finished = false; this._aborted = false;
     this.status = 0; this.statusText = ''; this.response = ''; this.responseText = ''; this.responseURL = '';
     this.readyState = 1;
     this._fire('readystatechange');
@@ -466,26 +402,19 @@
   FX.prototype.getAllResponseHeaders = function () { return this._rh || ''; };
   FX.prototype.overrideMimeType = function () {};
   FX.prototype.send = function (body) {
-    if (this.readyState !== 1 || this._sending) throw new Error('InvalidStateError');
-    var gen = this._generation;
+    if (this.readyState !== 1) throw new Error('InvalidStateError');
     body = patchBody(this._u, body);
     var hk = histKind(this._u);
     if (hk && !this._histPublic && !this._auth && currentBearer()) {
       this._h.push(['Authorization', currentBearer()]);
       this._histAdded = true;
     }
-    this._sending = true;
-    this._body = (hk || isApi(this._u)) ? body : null;
+    this._body = body;
     this._fire('loadstart');
-    if (gen !== this._generation || this._finished) return;
-    this._videoBytes = MEDIA_RE.test(this._u) ? -1 : null;
-    if (showInfo && this._videoBytes !== null) mediaStart(this);
+    if (showInfo && MEDIA_RE.test(this._u)) mediaStart(this);   // Messung nur fuer den Infokasten
     var formData = typeof FormData !== 'undefined' && body instanceof FormData;
     if (RELAY_HOSTS.test(this._u) && this._async && !formData) this._sendRelay(body);
-    else try { this._sendNative(body); } catch (err) {
-      if (gen === this._generation) detachRequest(this);
-      throw err;
-    }
+    else this._sendNative(body);
   };
   function stripKey(u) {
     if (!strat.stripKey || u.indexOf('/youtubei/') === -1) return u;
@@ -509,44 +438,37 @@
     if (self._async && self.timeout) x.timeout = self.timeout;
     try { x.withCredentials = !!self.withCredentials; } catch (e) {}
     for (var i = 0; i < self._h.length; i++) { try { nSetHeader.call(x, self._h[i][0], self._h[i][1]); } catch (e) {} }
-    function current() { return self._native === x && !self._aborted && !self._finished; }
     x.onreadystatechange = function () {
-      if (!current()) return;
+      if (self._aborted) return;
       if (x.readyState === 2 || (x.readyState === 4 && self.readyState < 2)) self._head(x.status, x.statusText, x.getAllResponseHeaders(), x.responseURL);
     };
-    x.onprogress = function (ev) { if (current()) self._progress(ev.loaded, ev.lengthComputable ? ev.total : 0); };
+    x.onprogress = function (ev) { if (!self._aborted) self._progress(ev.loaded, ev.lengthComputable ? ev.total : 0); };
     x.onload = function () {
-      if (!current()) return;
+      if (self._aborted) return;
       var r;
       try { r = (x.responseType === '' || x.responseType === 'text') ? x.responseText : x.response; } catch (e) { r = x.response; }
       self._done(x.status, x.statusText, x.getAllResponseHeaders(), x.responseURL, r);
     };
-    x.onerror = function () { if (current()) self._fail('error'); };
-    x.ontimeout = function () { if (current()) self._fail('timeout'); };
+    x.onerror = function () { if (!self._aborted) self._fail('error'); };
+    x.ontimeout = function () { if (!self._aborted) self._fail('timeout'); };
     nSend.call(x, body === undefined ? null : body);
   };
   FX.prototype._head = function (status, st, hd, url) {
-    var gen = this._generation;
-    if (showInfo && this._media && !this._media.th) this._media.th = Date.now();
+    if (this._media && !this._media.th) this._media.th = Date.now();
     if (this._finished || this.readyState >= 2) return;
     // API-Antworten erst beim Abschluss melden (ermoeglicht unsichtbare Wiederholung)
     if (this._rid && isApi(this._u) && this._retryable !== false && !arguments[4]) return;
     this.status = status; this.statusText = st || ''; this._rh = hd || ''; this.responseURL = url || this._u;
     this.readyState = 2; this._fire('readystatechange');
-    if (gen !== this._generation || this._finished) return;
     this.readyState = 3; this._fire('readystatechange');
   };
   FX.prototype._progress = function (loaded, total) {
     if (this._finished) return;
-    if (this._videoBytes !== null) {
-      if (loaded <= this._videoBytes) return;
-      this._videoBytes = loaded;
-    }
     this._fire('progress', { loaded: loaded, total: total });
   };
   FX.prototype._done = function (status, st, hd, url, r) {
     if (this._finished || this._aborted) return;
-    var gen = this._generation, media = this._videoBytes !== null;
+    if (this._media) mediaEnd(this, r ? (r.byteLength || r.length || 0) : 0, status >= 200 && status < 300, 'HTTP ' + status);
     if (this._rid && status === 403 && isApi(this._u) && !strat.stripKey && /[?&]key=/.test(this._u) && !this._retried) {
       strat.stripKey = true;           // YouTube will den Key nicht -> ab jetzt immer ohne
       stats.mode = 'Relay ohne Key (auto)';
@@ -555,16 +477,7 @@
       return;
     }
     if (this.readyState < 2) this._head(status, st, hd, url, true);
-    if (gen !== this._generation || this._finished) return;
-    var size = (r && r.byteLength) || (typeof r === 'string' ? r.length : 0);
-    if (media) {
-      // relayMain meldet ggf. bereits das letzte Byte. Genau ein Fortschritt
-      // je neuem Zaehlerstand, noch waehrend LOADING. Kein kuenstliches Tempo.
-      this._progress(size, size);
-      if (gen !== this._generation || this._finished) return;
-      if (this._media) mediaEnd(this, size, status >= 200 && status < 300, 'HTTP ' + status);
-    }
-    this._finished = true; this._sending = false; this._native = null; this._rid = 0;
+    this._finished = true;
     this.status = status; this.statusText = st || ''; this._rh = hd || this._rh; this.responseURL = url || this.responseURL || this._u;
     var rt = this.responseType;
     if (rt === 'arraybuffer') {
@@ -588,45 +501,38 @@
         sendHistory(this._m, this._u, this._body, false);   // einmal ohne Anmeldung wiederholen
       } else if (status >= 200 && status < 300) hist.ok++; else hist.fail++;
     }
-    this._body = null;
+    var size = (r && r.byteLength) || (typeof r === 'string' ? r.length : 0);
     this.readyState = 4;
-    if (!media) this._fire('progress', { loaded: size, total: size });
-    if (gen !== this._generation) return;
+    this._fire('progress', { loaded: size, total: size });
     this._fire('readystatechange');
-    if (gen !== this._generation) return;
     this._fire('load', { loaded: size, total: size });
-    if (gen !== this._generation) return;
     this._fire('loadend', { loaded: size, total: size });
   };
   FX.prototype._fail = function (kind) {
     if (this._finished || this._aborted) return;
     if (this._media) mediaEnd(this, 0, false, kind === 'timeout' ? 'Zeitlimit' : 'Netzfehler');
-    var gen = this._generation;
-    this._finished = true; this._sending = false; this._native = null; this._rid = 0; this._body = null;
+    this._finished = true;
     this.status = 0; this.statusText = '';
     if (isApi(this._u)) { stats.apiFail++; stats.last = kind + ' ' + this._u.split('?')[0].split('/').pop(); }
     if (histKind(this._u)) hist.fail++;
     this.readyState = 4;
     this._fire('readystatechange');
-    if (gen !== this._generation) return;
     this._fire(kind);
-    if (gen !== this._generation) return;
     this._fire('loadend');
   };
   FX.prototype.abort = function () {
     if (this._finished || this.readyState === 0 || this._aborted) return;
-    var gen = this._generation;
+    if (this._media) mediaEnd(this, 0, false, 'abort');
     this._aborted = true;
-    detachRequest(this);
+    if (this._rid && relayPending[this._rid]) { delete relayPending[this._rid]; relayPost({ n1r: 1, t: 'abort', id: this._rid }); }
+    if (this._native) { try { nAbort.call(this._native); } catch (e) {} }
     this._finished = true;
     this.status = 0;
     this.readyState = 4;
     this._fire('readystatechange');
-    if (gen !== this._generation) return;
     this._fire('abort');
-    if (gen !== this._generation) return;
     this._fire('loadend');
-    if (gen === this._generation) this.readyState = 0;
+    this.readyState = 0;
   };
   w.XMLHttpRequest = FX;
 
@@ -776,7 +682,7 @@
     : (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
-  var PATCH_PLAYER = true; // HDR-Test auch bei Standard und eingeschalteter Angleichung
+  var PATCH_PLAYER = !!(BUF_BYTES || LOUD_OFF);
   stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
   stats.loudP = LOUD_OFF ? 'wartet' : '';
   var lastPatch = { buf: false, loud: false }, loudPatched = false;
@@ -799,105 +705,12 @@
     if (parts.length < 2 || parts.length > 3) return null;
     return js.slice(0, f) + parts.join('Math.min(1,1||Math.pow(10,') + js.slice(a);
   }
-  // Nur im bekannten SABR-JS-Pfad, WebM 337, VOD, ohne DRM.
-  // GQa ist der eigene Teiler des Players. Die Originalwarteschlange behaelt die
-  // Restbytes und das native updateend steuert die naechste Uebergabe.
-  // Bei Quota hoechstens ein kurzer Aufschub pro geteiltem Originaleintrag,
-  // nur mit >=3s Audio UND Video. Kein remove(), kein eigener Medien-Cache.
-  function patchHdr337(js) {
-    var entry = 'h.AH=function(a,b){if(this.policy.Pa&&mY(a))return!1;if(b.WP())return!0;if(!b.Mz())return!1;var c=KV(a);';
-    var send = 'if(!this.VH(b,c,a))return!1;this.policy.Pa&&c.info.G()';
-    var fail = 'if(a===1){if(!v1a(this))return!1;b.info.Yf()?sZ(this.policy):tZ(this.policy);!b.info.Yf()&&this.policy.h0';
-    var marks = [entry, send, fail,
-      'function GQa(a,b){b=Math.min(b,a.info.B);var c=a.j.split(b),d=c.pm;',
-      'a.info.j+b,a.info.B-b,a.info.Od,a.info.Qf,a.info.clipId,a.info.S),d);b.C=a.C;b.B=a.B;return[c,b]',
-      'h.Wo=function(a){this.VJ=this.Oe.shift().info;',
-      'h.Wo=function(a){this.C.Wo(a);',
-      'h.AF=function(){return this.Oe.length?this.Oe[0]:null}',
-      'this.XZ=new Rr(this.Cd,void 0,this);',
-      'function t1a(a,b,c,d){if(a.N.Y().qa().j.ha(boa)&&c.info.j&&!b.Bj())',
-      'function v1a(a){return a.OB?a.DL?!0:(a.DL=!0,a.N.seekTo(a.getCurrentTime(),{Fc:"quotaExceeded"',
-      'LH.prototype.Sd=function(){return this.containerType===2}'
-    ];
-    if (js.indexOf('n1Hdr')!==-1) return null;
-    for (var k=0;k<marks.length;k++) {
-      var m=marks[k], i=js.indexOf(m);
-      if (i<0 || js.indexOf(m,i+m.length)!==-1) return null;
-    }
-    var a=js.indexOf(entry), b=js.indexOf(send), c=js.indexOf(fail);
-    if (a>=b || b>=c || b-a>4500 || js.slice(a,b).indexOf('d=FV(this,a)')<0 ||
-        js.slice(b,b+240).indexOf('a.Wo(c)')<0 ||
-        js.slice(c-220,c).indexOf('h.VH=function(a,b,c){a=t1a(this,a,b,c)')<0) return null;
-    var helper =
-      "function n1HdrHead(p,track,sb,item,split) {\n" +
-      "  try {\n" +
-      "    if (track!==p.videoTrack || !p.policy.B || p.policy.Ta || p.xa.isLive ||\n" +
-      "        p.yb || item.isLocked || item.info.type!==3) return item;\n" +
-      "    var info=item.info, fmt=info.ga.info, queue=track.C.Oe;\n" +
-      "    if (!fmt.video || String(fmt.itag)!=='337' || !fmt.Sd() || fmt.isEncrypted() ||\n" +
-      "        !Array.isArray(queue) || queue[0]!==item || sb.isView() || sb.Pg()) return item;\n" +
-      "    var st=item._n1Hdr337, left, now;\n" +
-      "    if (st && st.until) {\n" +
-      "      left=st.until-Date.now();\n" +
-      "      now=p.getCurrentTime();\n" +
-      "      if (left>0 && left<=750 && now>=st.at && now-st.at<0.75 &&\n" +
-      "          !p.isSuspended && !p.Hg.isSeeking() && p.XZ.isActive()) return null;\n" +
-      "      st.until=0;\n" +
-      "    }\n" +
-      "    var n=info.B, limit=2097152;\n" +
-      "    if (!(n>limit && n<=67108864 && n===item.j.totalLength && info.Od) ||\n" +
-      "        info.j && !sb.Bj() || info.range && info.j+n!==info.range.length) return item;\n" +
-      "    var pair=split(item,limit), first=pair[0], rest=pair[1];\n" +
-      "    if (first.info.Od || !rest.info.Od || first.info.j!==info.j ||\n" +
-      "        rest.info.j!==info.j+limit || first.j.totalLength!==limit ||\n" +
-      "        rest.j.totalLength!==n-limit || first.info.B!==limit || rest.info.B!==n-limit ||\n" +
-      "        first.info.ta!==info.ta || rest.info.ta!==info.ta || queue[0]!==item) return item;\n" +
-      "    first.D=item.D;\n" +
-      "    first.G=item.G;\n" +
-      "    first.Zd=item.Zd;\n" +
-      "    first.info.W=info.W;\n" +
-      "    first.info.X=rest.info.X=info.X;\n" +
-      "    first.info.Z=rest.info.Z=info.Z;\n" +
-      "    first.info.requestToken=rest.info.requestToken=info.requestToken;\n" +
-      "    first.timestampOffset=rest.timestampOffset=item.timestampOffset;\n" +
-      "    first._n1Hdr337=rest._n1Hdr337=st || {used:false,until:0};\n" +
-      "    queue.splice(0,1,first,rest);\n" +
-      "    return first;\n" +
-      "  } catch (ignore) { return item; }\n" +
-      "}\n" +
-      "function n1HdrRetry(p,item,track) {\n" +
-      "  try {\n" +
-      "    var st=item._n1Hdr337;\n" +
-      "    if (!st || st.used || p.OB || p.isSuspended || p.Hg.isSeeking() ||\n" +
-      "        track!==p.videoTrack || track.C.Oe[0]!==item || !p.za || p.yb ||\n" +
-      "        p.XZ.isActive() || p.aa()) return false;\n" +
-      "    var now=p.getCurrentTime(), tracks=[p.za.j,p.za.B], i,k,r,ok;\n" +
-      "    for (i=0;i<2;i++) {\n" +
-      "      r=tracks[i].xc();\n" +
-      "      ok=false;\n" +
-      "      for (k=0;k<r.length;k++) {\n" +
-      "        if (r.start(k)<=now && r.end(k)-now>=3) { ok=true; break; }\n" +
-      "      }\n" +
-      "      if (!ok) return false;\n" +
-      "    }\n" +
-      "    st.used=true;\n" +
-      "    st.at=now;\n" +
-      "    st.until=Date.now()+750;\n" +
-      "    p.XZ.start(750);\n" +
-      "    return p.XZ.isActive();\n" +
-      "  } catch (ignore) { return false; }\n" +
-      "}\n";
-    return js.slice(0,a)+helper+js.slice(a,b)+
-      'if(a===this.videoTrack){c=n1HdrHead(this,a,b,c,GQa);if(!c)return!1;}'+
-      js.slice(b,c)+'if(a===1&&b._n1Hdr337&&n1HdrRetry(this,b,c))return!1;'+js.slice(c);
-  }
   function patchPlayerJs(js) {
     var out = js, r;
     lastPatch = { buf: false, loud: false };
     if (BUF_BYTES && (r = patchBuf(out))) { out = r; lastPatch.buf = true; }
     if (LOUD_OFF && (r = patchLoud(out))) { out = r; lastPatch.loud = true; }
-    if ((r = patchHdr337(out))) { out = r; lastPatch.hdr337 = true; }
-    return (lastPatch.buf || lastPatch.loud || lastPatch.hdr337) ? out : null;
+    return (lastPatch.buf || lastPatch.loud) ? out : null;
   }
   w.__n1troPatchPlayerJs = patchPlayerJs;
   function loadPatchedPlayer(el, url, set) {
@@ -907,7 +720,6 @@
     function plain(why) {
       if (done) return;
       done = true;
-      if (x) { try { x.abort(); } catch (ignore) {} x = null; }
       if (BUF_BYTES) stats.buf = why + ' -> Standard';
       if (LOUD_OFF) stats.loudP = why + ' -> Sperre';
       set.call(el, url);
@@ -918,33 +730,20 @@
     x.onload = function () {
       clearTimeout(timer);
       if (done) return;
-      var status = x.status;
-      var js = status >= 200 && status < 300 ? x.responseText : '';
-      x = null;
+      var js = x.status >= 200 && x.status < 300 ? x.responseText : '';
       var out = js ? patchPlayerJs(js) : null, lp = lastPatch;
       js = null;
-      if (!out) { plain(status >= 200 && status < 300 ? 'Stelle nicht gefunden' : 'Ladefehler ' + status); return; }
+      if (!out) { plain(x.status >= 200 && x.status < 300 ? 'Stelle nicht gefunden' : 'Ladefehler ' + x.status); return; }
       var blobUrl;
       try { blobUrl = URL.createObjectURL(new Blob([out], { type: 'text/javascript' })); } catch (e) { plain('Blob-Fehler'); return; }
       out = null;
       done = true;
-      function cleanup() {
-        el.removeEventListener('load', loaded, false);
-        el.removeEventListener('error', failed, false);
-        setTimeout(function () { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }, 1000);
-      }
-      function loaded() {
-        cleanup();
+      el.addEventListener('load', function () {
         if (BUF_BYTES) stats.buf = lp.buf ? Math.round(BUF_BYTES / 1048576) + ' MB aktiv' : 'Stelle nicht gefunden -> Standard';
         if (LOUD_OFF) { loudPatched = lp.loud; stats.loudP = lp.loud ? 'Player 100 %' : 'Stelle nicht gefunden -> Sperre'; }
-      }
-      function failed() {
-        cleanup();
-        if (BUF_BYTES) stats.buf = 'Startfehler';
-        if (LOUD_OFF) stats.loudP = 'Startfehler';
-      }
-      el.addEventListener('load', loaded, false);
-      el.addEventListener('error', failed, false);
+        setTimeout(function () { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }, 1000);
+      }, false);
+      el.addEventListener('error', function () { if (BUF_BYTES) stats.buf = 'Startfehler'; if (LOUD_OFF) stats.loudP = 'Startfehler'; }, false);
       set.call(el, blobUrl);
     };
     x.onerror = x.ontimeout = function () { clearTimeout(timer); plain('Ladefehler'); };
