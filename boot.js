@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.32 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.33 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -151,7 +151,7 @@
   }
   // Nur lesen: Welche Ladewege bietet YouTube fuer das Video an?
   // SABR-Adresse vorhanden? Haben die Formate direkte Links (alter Ladeweg mit kleinen Stuecken)?
-  stats.fmt = '';
+  stats.fmt = ''; stats.fmt4k = '';
   function fmtCheck(o) {
     var i;
     if (!o || typeof o !== 'object') return;
@@ -168,10 +168,23 @@
       if (f.height && (!top || f.height > top.height || (f.height === top.height && (f.fps || 0) > (top.fps || 0)))) top = f;
     }
     var vid = (o.videoDetails && o.videoDetails.videoId) || '?';
+    stats.fmtN = (stats.fmtN || 0) + 1;
     stats.fmt = vid + ': SABR ' + (sd.serverAbrStreamingUrl ? 'ja' : 'nein') +
       ' | Formate ' + af.length + ', mit Link ' + url + ', verschluesselt ' + ciph + ', mit Index ' + idx +
       (top ? ' | Top ' + top.itag + ' ' + top.height + 'p' + (top.fps || '') + (top.url ? ' Link' : (top.signatureCipher || top.cipher) ? ' versch.' : ' ohne Link') : '');
+    if (top && top.height >= 2160) stats.fmt4k = stats.fmt;
   }
+  // Die TV-Seite holt die Videodaten meist nicht ueber /player, sondern verpackt im
+  // Video-Datenstrom (Onesie) -> nur mitlesen, wenn JSON.parse Videodaten liefert.
+  var fmtParse = JSON.parse;
+  JSON.parse = function (t, rv) {
+    var r = fmtParse.apply(this, arguments);
+    try {
+      if (r && typeof r === 'object' && (r.streamingData || r.playerResponse ||
+          (r.length && r[0] && typeof r[0] === 'object' && (r[0].playerResponse || r[0].streamingData)))) fmtCheck(r);
+    } catch (e) {}
+    return r;
+  };
   function fmtText(text) { if (text && text.indexOf('streamingData') !== -1) { try { fmtCheck(nParse.call(JSON, text)); } catch (e) {} } }
   function fmtBuf(buf) {
     if (!w.TextDecoder || !(buf instanceof ArrayBuffer)) return;
@@ -1027,7 +1040,7 @@
       'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
       ' | Punkte-Fix: ' + (stats.dots || 0) +
       '\nGraue Buttons: ' + (stats.gray || '...') +
-      '\nLadewege: ' + (stats.fmt || 'noch kein Video') +
+      '\nLadewege (' + (stats.fmtN || 0) + '): ' + (stats.fmt4k || stats.fmt || 'noch kein Video') +
       '\nVideo (' + (stats.xhrMode ? 'XHR-Modus' : 'fetch-Modus') + '): ' + mediaInfo() + stallInfo() +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
