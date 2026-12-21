@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite Standalone v0.7.27 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
+/* N1TR0 YouTube lite Standalone v0.7.34 - Bootstrap (ES5, Chromium 59 / VIDAA U4)
  * Laeuft als ERSTES Skript in der geladenen YouTube-TV-Seite.
  *
  * Erkenntnisse vom echten TV (18.12.2026):
@@ -682,7 +682,7 @@
     : (BUF_SEL === 'mittel' || BUF_SEL === 'gross') ? 47185920 : 0;
   var BUF_OLD = '36700160';
   var PLAYER_JS = /^https:\/\/www\.youtube\.com\/s\/player\/[^?#]*\/tv-player-ias\.js(\?|#|$)/;
-  var PATCH_PLAYER = !!(BUF_BYTES || LOUD_OFF);
+  var PATCH_PLAYER = true;                        // Speicher-voll-Abwarten braucht den Player-Patch immer
   stats.buf = BUF_BYTES ? 'wartet' : 'Standard 35 MB';
   stats.loudP = LOUD_OFF ? 'wartet' : '';
   var lastPatch = { buf: false, loud: false }, loudPatched = false;
@@ -705,12 +705,35 @@
     if (parts.length < 2 || parts.length > 3) return null;
     return js.slice(0, f) + parts.join('Math.min(1,1||Math.pow(10,') + js.slice(a);
   }
+  // Speicher voll: YouTube versucht es 1x neu, springt dann zur aktuellen Stelle und
+  // sperrt beim 3. Mal die Qualitaet (alle Formate <= 480p fuer 2, 4, 8 ... Minuten) und
+  // laedt neu. Mit 47,5 MB Videospeicher passiert das beim TV staendig.
+  // Neu: bis zu 20 s einfach abwarten - der TV gibt Platz frei, sobald das Video am
+  // naechsten Keyframe vorbei ist. Erst danach greift YouTubes eigene Behandlung.
+  var QUOTA_RE = /function ([\w$]+)\(a\)\{(return a\.([\w$]+)\?a\.([\w$]+)\?!0:\(a\.\4=!0,a\.N\.seekTo\(a\.getCurrentTime\(\),\{[\w$]+:"quotaExceeded"[^}]*\}\),!1\):\(a\.\3=!0,!1\))\}/g;
+  function patchQuota(js) {
+    var m = js.match(QUOTA_RE);
+    if (!m || m.length !== 1) return null;                                 // genau einmal
+    return js.replace(QUOTA_RE, 'function $1(a){if(window.__n1Q&&window.__n1Q())return!1;$2}');
+  }
+  var qFirst = 0, qLast = 0;
+  stats.qEp = 0; stats.qGive = 0;
+  w.__n1Q = function () {
+    var now = Date.now();
+    if (!qFirst || now - qLast > 3000) { qFirst = now; stats.qEp++; }   // neuer Speicher-voll-Fall
+    qLast = now;
+    if (now - qFirst < 20000) return true;                              // abwarten, gleich nochmal
+    stats.qGive++;
+    return false;                                                       // > 20 s: YouTube-Original
+  };
   function patchPlayerJs(js) {
     var out = js, r;
-    lastPatch = { buf: false, loud: false };
+    lastPatch = { buf: false, loud: false, quota: false };
     if (BUF_BYTES && (r = patchBuf(out))) { out = r; lastPatch.buf = true; }
     if (LOUD_OFF && (r = patchLoud(out))) { out = r; lastPatch.loud = true; }
-    return (lastPatch.buf || lastPatch.loud) ? out : null;
+    if ((r = patchQuota(out))) { out = r; lastPatch.quota = true; }
+    stats.quotaP = lastPatch.quota ? 'abwarten' : 'Stelle nicht gefunden';
+    return (lastPatch.buf || lastPatch.loud || lastPatch.quota) ? out : null;
   }
   w.__n1troPatchPlayerJs = patchPlayerJs;
   function loadPatchedPlayer(el, url, set) {
@@ -973,7 +996,8 @@
       '\nStandbild: ' + vd.freeze + (vd.fsnap ? ' | letztes: ' + vd.fsnap : '') +
       '\nVideo-Anfragen: Abbrueche ' + mStat.abort + ' | Fehler ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') + ' | Neu geladen ' + vd.loads +
-      '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') + ' | JS-Speicher ' + memInfo();
+      '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') +
+      ' | ' + (stats.quotaP || 'wartet') + ': ' + stats.qEp + 'x' + (stats.qGive ? ', aufgegeben ' + stats.qGive : '') + ' | JS-Speicher ' + memInfo();
   }
   var started = Date.now(), box = null, boxTimer = null;
   function showBox() {
