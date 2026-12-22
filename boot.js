@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.62 */
+/* N1TR0 YouTube lite v0.7.63 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -750,7 +750,7 @@
   }
   var AF_TPL =
     "function n1AutoFormats(s,original){\n" +
-    "  var state=s._n1AutoUhd;\n" +
+    "  var state=s._n1AutoUhd,peek=s._n1Peek,begin;\n" +
     "  function release(){if(state) state.off=true;return original;}\n" +
     "  function dip(){if(state&&!state.low){state.low=true;if(++state.dips>5) state.off=true;}return original;}\n" +
     "  try {\n" +
@@ -758,6 +758,7 @@
     "    if(!id) return original;\n" +
     "    if(state&&state.id!==id) state=s._n1AutoUhd=null;\n" +
     "    if(state&&state.off) return original;\n" +
+    "    begin=s._n1Start;if(begin&&begin.id!==id) begin=s._n1Start=null;\n" +
     "    if(!original||!@JW(u.gd)||!u.B||u.B.isLocked()||u.isAudioOnly||(d.@Dg&&(d.@Dg.B||d.@Dg.j))||\n" +
     "       p.getPreferredQuality()!==\"auto\") return original;\n" +
     "    var tapped=u.ka&&u.B.reason===\"m\"&&!u.B.j&&!u.B.B&&original.length>1;\n" +
@@ -766,37 +767,49 @@
     "       l.@yb||l.isSuspended||l.@OB||p.getPlaybackRate()!==1) return original;\n" +
     "    var now=Date.now(),quota=window.__n1Q&&window.__n1Q.lastBad;\n" +
     "    if(quota&&now-quota<30000) return dip();\n" +
-    "    var el=p.@Cb();\n" +
-    "    if((el.isPaused()&&!state)||el.isSeeking()||l.isSeeking()) return original;\n" +
+    "    var el=p.@Cb(),ahead=el?el.@wc():0,seek=!!(el&&el.isSeeking())||l.isSeeking();\n" +
+    "    if(!(ahead>=0)) ahead=0;\n" +
+    "    var start=!peek&&!tapped&&!(state&&state.low)&&(seek||(!state&&ahead<4));\n" +
+    "    if(!start&&(!el||(el.isPaused()&&!state)||seek||!isFinite(ahead))) return original;\n" +
+    "    if(start&&begin&&begin.n>=6) return original;\n" +
+    "    if(begin&&!seek&&ahead>=4) begin.n=0;\n" +
     "    var cur=d.C&&d.C.video?d.C:u.D&&u.D.info,v=cur&&cur.video;\n" +
-    "    if(!v||(cur.@Ja!==\"9\"&&cur.@Ja!==\"9h\")||cur.isEncrypted()||!(v.fps>0&&v.fps<=60)) return original;\n" +
-    "    var hdr=v.isHdr(),max=Math.min(v.fps>30||hdr?1440:2160,u.B.j||2160);\n" +
-    "    if(!state&&!(v.qualityOrdinal<max)) return original;\n" +
-    "    var ahead=el.@wc();\n" +
-    "    if(!(ahead>=(state?(state.low?10:5):6)&&isFinite(ahead))){if(state) state.low=true;return original;}\n" +
-    "    if(state){\n" +
+    "    if(!v&&!start) return original;\n" +
+    "    if(v&&((cur.@Ja!==\"9\"&&cur.@Ja!==\"9h\")||cur.isEncrypted()||!(v.fps>0&&v.fps<=60))) return original;\n" +
+    "    var speed=@bU(s.@Mb,false);\n" +
+    "    if(start&&(!v||seek)&&window.__n1Spd) speed=Math.max(speed||0,window.__n1Spd()*.8);\n" +
+    "    if(!(speed>0&&isFinite(speed))) return original;\n" +
+    "    var formats=@Z1a(u),choice=null,best=null,i,f,t,b,fps=v?v.fps:0,hdr=!!v&&v.isHdr();\n" +
+    "    if(!v) for(i=0;i<formats.length;i++){\n" +
+    "      f=formats[i];t=f.video;if(!t) continue;\n" +
+    "      if(t.isHdr()) return original;\n" +
+    "      if(f.@Ja===\"9\"&&t.qualityOrdinal>=1080&&t.fps<=60&&t.fps>fps) fps=t.fps;\n" +
+    "    }\n" +
+    "    var max=Math.min(fps>30||hdr?1440:2160,u.B.j||2160);\n" +
+    "    if(!state&&!start&&!begin&&!(v.qualityOrdinal<max)) return original;\n" +
+    "    if(state&&!start){\n" +
     "      var got=u.D&&u.D.info&&u.D.info.video&&u.D.info.video.qualityOrdinal===state.q;\n" +
     "      if(got) state.requests=0;\n" +
     "      else if(state.requests>=8) return release();\n" +
     "    }\n" +
-    "    var speed=@bU(s.@Mb,false);\n" +
-    "    if(!(speed>0&&isFinite(speed))) return original;\n" +
-    "    var formats=@Z1a(u),choice=null,best=null,i,f,t,b;\n" +
     "    for(i=0;i<formats.length;i++){\n" +
     "      f=formats[i];t=f.video;\n" +
-    "      if(!t||!(t.qualityOrdinal>=1080&&t.qualityOrdinal<=max)||!(t.width>=t.height)||t.fps!==v.fps||\n" +
-    "         !@NH(f)||f.@Ja!==cur.@Ja||f.containerType!==cur.containerType||t.isHdr()!==hdr||f.isEncrypted()||!(f.@xb>16000)) continue;\n" +
+    "      if(!t||!(t.qualityOrdinal>=1080&&t.qualityOrdinal<=max)||!(t.width>=t.height)||t.fps!==fps||\n" +
+    "         !@NH(f)||f.@Ja!==(v?cur.@Ja:\"9\")||(v&&f.containerType!==cur.containerType)||t.isHdr()!==hdr||f.isEncrypted()||!(f.@xb>16000)) continue;\n" +
     "      b=best&&best.video.qualityOrdinal;\n" +
     "      if(!best||t.qualityOrdinal>b||(t.qualityOrdinal===b&&f.@xb<best.@xb)) best=f;\n" +
-    "      if(speed<f.@xb*(state&&!state.low&&f.id===state.fid?1.12:1.35)) continue;\n" +
+    "      if(speed<f.@xb*(start?1.5:state&&!state.low&&f.id===state.fid?1.12:1.35)) continue;\n" +
     "      b=choice&&choice.video.qualityOrdinal;\n" +
     "      if(!choice||t.qualityOrdinal>b||(t.qualityOrdinal===b&&f.@xb<choice.@xb)) choice=f;\n" +
     "    }\n" +
     "    if(!best) return original;\n" +
-    "    window.__n1AF&&window.__n1AF(speed,best.@xb,best.video.qualityOrdinal);\n" +
-    "    if(!choice) return dip();\n" +
-    "    if(!state&&ahead<10&&speed<choice.@xb*2.5) return original;\n" +
-    "    var q=el.getVideoPlaybackQuality&&el.getVideoPlaybackQuality(),total,drops,record=false;\n" +
+    "    if(!choice) return start?original:dip();\n" +
+    "    var ratio=speed/choice.@xb;\n" +
+    "    if(!start){\n" +
+    "      window.__n1AF&&window.__n1AF(speed,best.@xb,best.video.qualityOrdinal);\n" +
+    "      if(!(ahead>=(state?(state.low?(ratio>=1.5?5:10):(ratio>=1.5?2:5)):(ratio>=1.5?4:10)))){if(state) state.low=true;return original;}\n" +
+    "    }\n" +
+    "    var q=!start&&el.getVideoPlaybackQuality&&el.getVideoPlaybackQuality(),total,drops,record=false;\n" +
     "    if(q&&q.totalVideoFrames>=0&&q.droppedVideoFrames>=0){\n" +
     "      total=q.totalVideoFrames;drops=q.droppedVideoFrames;\n" +
     "      if(state&&state.frames>=0&&total>=state.frames&&drops>=state.drops){total-=state.frames;drops-=state.drops;}\n" +
@@ -804,22 +817,37 @@
     "      record=!state||total>=120||q.totalVideoFrames<state.frames;\n" +
     "    }\n" +
     "    var result=@OZ(u,[choice]);\n" +
-    "    if(!result||result.length!==1||!(result[0].itag>0)) return release();\n" +
+    "    if(!result||result.length!==1||!(result[0].itag>0)) return start?original:release();\n" +
     "    if(tapped){\n" +
     "      for(i=0;i<original.length;i++) if(original[i].itag===result[0].itag&&original[i].xtags===result[0].xtags) break;\n" +
     "      if(i===original.length) return release();\n" +
+    "    }\n" +
+    "    if(start){\n" +
+    "      s._n1Start={id:id,n:(begin?begin.n:0)+1};\n" +
+    "      window.__n1St&&window.__n1St(choice.video.qualityOrdinal);\n" +
+    "      return result;\n" +
     "    }\n" +
     "    if(!state) state=s._n1AutoUhd={id:id,fid:choice.id,requests:0,dips:0};\n" +
     "    if(state.fid!==choice.id){state.fid=choice.id;state.requests=0;}\n" +
     "    state.q=choice.video.qualityOrdinal;\n" +
     "    if(record){state.frames=q.totalVideoFrames;state.drops=q.droppedVideoFrames;}\n" +
-    "    state.low=false;state.requests++;\n" +
-    "    state.ja=cur.@Ja;state.keep=speed>=choice.@xb*5?3000:speed>=choice.@xb*2.5?5000:8000;\n" +
-    "    window.__n1AF4&&window.__n1AF4(state.q);\n" +
+    "    state.low=false;if(!peek) state.requests++;\n" +
+    "    state.ja=cur.@Ja;state.keep=ratio>=3?3000:ratio>=1.5?5000:8000;\n" +
+    "    if(!peek) window.__n1AF4&&window.__n1AF4(state.q);\n" +
     "    return result;\n" +
     "  }catch(ignore){return release();}\n" +
     "}\n";
-  w.__n1AF = function (speed, rate, q) { stats.afSpeed = speed; stats.afRate = rate; stats.afBest = q; };
+  // Zuletzt gemessenes Tempo (Byte/s, max. 1 Tag alt), damit schon die erste Anfrage hoch einsteigen kann
+  var spd = null, spdSaved = 0;
+  try { spd = JSON.parse(localStorage.getItem('n1tro-speed') || 'null'); } catch (e) {}
+  w.__n1Spd = function () { return spd && spd.v > 0 && Date.now() - spd.t < 864e5 ? spd.v : 0; };
+  w.__n1St = function (q) { stats.st = (stats.st || 0) + 1; stats.stQ = q; };
+  w.__n1AF = function (speed, rate, q) {
+    stats.afSpeed = speed; stats.afRate = rate; stats.afBest = q;
+    var t = Date.now();
+    spd = { v: speed, t: t };
+    if (t - spdSaved > 30000) { spdSaved = t; try { localStorage.setItem('n1tro-speed', JSON.stringify(spd)); } catch (e) {} }
+  };
   w.__n1AF4 = function (q) { stats.af4 = (stats.af4 || 0) + 1; stats.afQ = q; };
   var foundNames = null;
   function patchAutoFormats(js) {
@@ -837,6 +865,7 @@
     var newAnchor = R.anchor.replace('b.' + R.field + '=' + R.X + ';', 'b.' + R.field + '=n1AutoFormats(this,' + R.X + ');');
     return js.slice(0, stmt + 1) + helper + js.slice(stmt + 1, at) + newAnchor + js.slice(at + R.anchor.length);
   }
+  // n1SwapGate entscheidet selbst (alle 0,4 s), statt auf die naechste Anfrage des Players zu warten.
   // Schneller hochschalten: Was hinter den naechsten 3-8 s noch in niedrigerer Qualitaet im Puffer liegt,
   // wird dem Server als fehlend gemeldet und in hoher Qualitaet nachgeladen. Der alte Vorrat bleibt
   // liegen, bis er ueberschrieben wird - geht das Nachladen schief, laeuft er einfach weiter.
@@ -883,6 +912,7 @@
     "  }catch(ignore){}\n" +
     "}\n" +
     "function n1SwapGate(s,t,ahead){\n" +
+    "  try{var n=Date.now();if(!s._n1AutoUhd&&!(n-s._n1PeekT<400)){s._n1PeekT=n;s._n1Peek=true;try{n1AutoFormats(s,[]);}finally{s._n1Peek=false;}}}catch(ignore){}\n" +
     "  try{var raw=@CZraw(s,s.videoTrack).@Sb,l=n1Swap(s,raw);return l===raw?ahead:Math.min(ahead,@GZ(l,t));}catch(ignore){return ahead;}\n" +
     "}\n" +
     "function @CZ(a,b){var r=@CZraw(a,b),l;if(b!==a.videoTrack) return r;l=n1Swap(a,r.@Sb);return l===r.@Sb?r:{@Sb:l,@yk:r.@yk};}\n";
@@ -1222,7 +1252,7 @@
     if (LOUD_OFF && /nicht gefunden|fehler|limit/i.test(stats.loudP)) miss.push('Lautstaerke');
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | Relay ' + stats.relay + ' | Fehler: YouTube ' + stats.apiFail + (stats.last ? ' (' + stats.last + ')' : '') +
       ', Verlauf ' + hist.fail + ', Video ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
-      '\nAuto: ' + (stats.af4 ? 'Wahl ' + stats.af4 + 'x ' + stats.afQ + 'p' : 'noch keine Wahl') +
+      '\nAuto: ' + (stats.st ? 'Start ' + stats.stQ + 'p | ' : '') + (stats.af4 ? 'Wahl ' + stats.af4 + 'x ' + stats.afQ + 'p' : 'noch keine Wahl') +
       (stats.sw ? ' | Vorrat ersetzt ' + stats.sw + 'x ab +' + stats.swKeep / 1000 + ' s' + (stats.swBad ? ' (aufgegeben ' + stats.swBad + 'x)' : '') : '') +
       (stats.afSpeed ? ' | Leitung ' + (stats.afSpeed * 8 / 1e6).toFixed(0) + ', ' + stats.afBest + 'p braucht ' + (stats.afRate * 8 * 1.35 / 1e6).toFixed(0) + ' Mbit/s' : '') +
       '\nStocker ' + vd.stall + ' | Standbild ' + vd.freeze + ' | Speicher voll ' + stats.quota + ' (abgewartet ' + stats.qEp + 'x' + (stats.qGive + stats.qStuck ? ', erfolglos ' + (stats.qGive + stats.qStuck) : '') + ')' +
