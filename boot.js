@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.63 */
+/* N1TR0 YouTube lite v0.7.64 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -748,7 +748,13 @@
     if (!(m = near(js, 'this.id=a;this.mimeType=b;c.', /this\.id=a;this\.mimeType=b;c\.([\w$]+)>0\|\|\(c\.\1=16E3\)/, 0, 120))) return null; R.xb = m[1];
     return R;
   }
+  // n1Need: Bedarf in Byte/s. YouTube meldet nur die Spitzenrate; mit Dateigroesse und Dauer zaehlt
+  // der Durchschnitt + 25 %, mindestens die halbe und hoechstens die ganze Spitzenrate.
   var AF_TPL =
+    "function n1Need(f){\n" +
+    "  var a=f.contentLength/(f.approxDurationMs/1000);\n" +
+    "  return a>0&&isFinite(a)?Math.min(f.@xb,Math.max(a*1.25,f.@xb*.5)):f.@xb;\n" +
+    "}\n" +
     "function n1AutoFormats(s,original){\n" +
     "  var state=s._n1AutoUhd,peek=s._n1Peek,begin;\n" +
     "  function release(){if(state) state.off=true;return original;}\n" +
@@ -785,7 +791,7 @@
     "      if(t.isHdr()) return original;\n" +
     "      if(f.@Ja===\"9\"&&t.qualityOrdinal>=1080&&t.fps<=60&&t.fps>fps) fps=t.fps;\n" +
     "    }\n" +
-    "    var max=Math.min(fps>30||hdr?1440:2160,u.B.j||2160);\n" +
+    "    var max=Math.min(fps>32||hdr?1440:2160,u.B.j||2160);\n" +
     "    if(!state&&!start&&!begin&&!(v.qualityOrdinal<max)) return original;\n" +
     "    if(state&&!start){\n" +
     "      var got=u.D&&u.D.info&&u.D.info.video&&u.D.info.video.qualityOrdinal===state.q;\n" +
@@ -794,19 +800,19 @@
     "    }\n" +
     "    for(i=0;i<formats.length;i++){\n" +
     "      f=formats[i];t=f.video;\n" +
-    "      if(!t||!(t.qualityOrdinal>=1080&&t.qualityOrdinal<=max)||!(t.width>=t.height)||t.fps!==fps||\n" +
+    "      if(!t||!(t.qualityOrdinal>=1080&&t.qualityOrdinal<=max)||!(t.width>=t.height)||!(t.fps>0&&t.fps<=60)||(t.fps>32)!==(fps>32)||\n" +
     "         !@NH(f)||f.@Ja!==(v?cur.@Ja:\"9\")||(v&&f.containerType!==cur.containerType)||t.isHdr()!==hdr||f.isEncrypted()||!(f.@xb>16000)) continue;\n" +
     "      b=best&&best.video.qualityOrdinal;\n" +
     "      if(!best||t.qualityOrdinal>b||(t.qualityOrdinal===b&&f.@xb<best.@xb)) best=f;\n" +
-    "      if(speed<f.@xb*(start?1.5:state&&!state.low&&f.id===state.fid?1.12:1.35)) continue;\n" +
+    "      if(speed<n1Need(f)*(start?1.5:state&&!state.low&&f.id===state.fid?1.12:1.35)) continue;\n" +
     "      b=choice&&choice.video.qualityOrdinal;\n" +
     "      if(!choice||t.qualityOrdinal>b||(t.qualityOrdinal===b&&f.@xb<choice.@xb)) choice=f;\n" +
     "    }\n" +
     "    if(!best) return original;\n" +
     "    if(!choice) return start?original:dip();\n" +
-    "    var ratio=speed/choice.@xb;\n" +
+    "    var ratio=speed/n1Need(choice);\n" +
     "    if(!start){\n" +
-    "      window.__n1AF&&window.__n1AF(speed,best.@xb,best.video.qualityOrdinal);\n" +
+    "      window.__n1AF&&window.__n1AF(speed,n1Need(best),best.video.qualityOrdinal);\n" +
     "      if(!(ahead>=(state?(state.low?(ratio>=1.5?5:10):(ratio>=1.5?2:5)):(ratio>=1.5?4:10)))){if(state) state.low=true;return original;}\n" +
     "    }\n" +
     "    var q=!start&&el.getVideoPlaybackQuality&&el.getVideoPlaybackQuality(),total,drops,record=false;\n" +
