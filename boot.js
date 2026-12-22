@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.56 */
+/* N1TR0 YouTube lite v0.7.58 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -1402,7 +1402,7 @@
         'position:absolute!important;left:50%;top:50%;width:auto;height:auto;margin:-25px 0 0 0;z-index:5;pointer-events:none;' +
         'background:#f00;color:#fff;font:bold 14px/16px Roboto,Arial,sans-serif;padding:0 3px;border-radius:3px;letter-spacing:0;text-indent:0;white-space:nowrap}\n' +
         'html.n1tro-hdr ' + q + '::after{content:"HDR"!important;margin-left:-12px}\n' +
-        'html.n1tro-4k.n1tro-hdr ' + q + '::after{content:"4K HDR"!important;font-size:10px;line-height:12px;padding:0 2px;letter-spacing:-.3px;margin:-24px 0 0 -15px}';
+        'html.n1tro-4k.n1tro-hdr ' + q + '::after{content:"4K HDR"!important;font-size:12px;line-height:14px;margin:-26px 0 0 -23px}';
       stats.k4 = 'an (' + how + ', ' + pos + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ')';
       return true;
     }
