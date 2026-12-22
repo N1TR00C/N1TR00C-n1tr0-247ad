@@ -91,7 +91,7 @@ index 262062a..bfe59c1 100644
      cfgSnapshot[CONFIG_KEYS.GUEST_PROMPTS] ||
      cfgSnapshot[CONFIG_KEYS.ENDCARDS] ||
 diff --git a/src/config.js b/src/config.js
-index e2c3c76..5604a3e 100644
+index e2c3c76..737ab10 100644
 --- a/src/config.js
 +++ b/src/config.js
 @@ -74,6 +74,20 @@ export const sbModesHighlight = {
@@ -115,7 +115,15 @@ index e2c3c76..5604a3e 100644
  export const forcePreviewModes = {
    disabled: 'Disabled',
    force_on: 'Force On',
-@@ -137,7 +151,11 @@ const configOptions = new Map([
+@@ -131,13 +145,19 @@ const configOptions = new Map([
+   ['videoShelfOpacity', { default: 100, desc: 'Video shelf opacity' }],
+   ['fixMultilineTitles', { default: true, desc: 'Fix Multiline Titles' }],
+   ['removeBlackBorders', { default: false, desc: 'New Liquid Glass UI' }],
++  // N1TR0: Liquid Glass nur bei Texten, Knoepfe der Player-Leiste wie ohne Glas
++  ['n1troGlassText', { default: false, desc: 'Glas nur bei Texten (Player-Leiste normal)' }],
+   ['forcePreviews', { default: 'disabled', desc: 'Force Previews' }],
+   ['enableLegacyEmojiFix', { default: true, desc: 'Emoji + Characters Fix' }],
+   ['hideGuestSignInPrompts', { default: false, desc: 'Guest Mode: Hide Sign-in Buttons' }],
    ['forceHighResVideo', { default: false, desc: 'Force Max Quality' }],
    ['forceVideoCodec', { default: 'auto', desc: 'Force Video Codec' }],
    //['enablePlaybackSpeed', { default: true, desc: 'Playback Speed Control' }],
@@ -129,7 +137,7 @@ index e2c3c76..5604a3e 100644
  
  // Register shortcut keys 0-9
 diff --git a/src/ui.js b/src/ui.js
-index 707caea..b7c6504 100644
+index 707caea..d01fe5b 100644
 --- a/src/ui.js
 +++ b/src/ui.js
 @@ -1,7 +1,7 @@
@@ -141,7 +149,17 @@ index 707caea..b7c6504 100644
  import './ui.css';
  import './auto-login.js';
  import './return-dislike.js';
-@@ -664,6 +664,19 @@ function createOptionsPanel() {
+@@ -656,7 +656,8 @@ function createOptionsPanel() {
+   	  createPreviewControl('forcePreviews'),
+   	  createElement('div', { text: 'Forces the video thumbnail preview on/off on app load', style: { color: '#aaa', fontSize: '18px', padding: '4px 12px 12px' } }),
+   	  createConfigCheckbox('fixMultilineTitles'),
+-  	  createConfigCheckbox('removeBlackBorders')
++  	  createConfigCheckbox('removeBlackBorders'),
++      createConfigCheckbox('n1troGlassText')
+     ];
+ 
+     if (getWebOSVersion() <= 4) {
+@@ -664,6 +665,19 @@ function createOptionsPanel() {
      }
  
      pageUITweaks.appendChild(createSection('Player UI Tweaks', playerUITweaks));
@@ -161,7 +179,34 @@ index 707caea..b7c6504 100644
    
      elmContainer.appendChild(pageUITweaks);
  
-@@ -1533,6 +1546,7 @@ configAddChangeListener('hideGuestSignInPrompts', () => syncAdblockHook());
+@@ -1411,11 +1425,11 @@ function initGlobalStyles() {
+         html.ytaf-remove-borders .app-quality-root .UGcxnc .sjENQb {
+             background-color: transparent !important;
+         }
+-        html.ytaf-remove-borders .ltewod.BZ345e { background-color: #f1f1f1 !important; }
+-        html.ytaf-remove-borders .MIiKQd.CgA6bd,
+-        html.ytaf-remove-borders .clJQEe,
+-        html.ytaf-remove-borders .dySudf,
+-        html.ytaf-remove-borders .ltewod {
++        html.ytaf-remove-borders:not(.n1tro-glass-text) .ltewod.BZ345e { background-color: #f1f1f1 !important; }
++        html.ytaf-remove-borders:not(.n1tro-glass-text) .MIiKQd.CgA6bd,
++        html.ytaf-remove-borders:not(.n1tro-glass-text) .clJQEe,
++        html.ytaf-remove-borders:not(.n1tro-glass-text) .dySudf,
++        html.ytaf-remove-borders:not(.n1tro-glass-text) .ltewod {
+             background-color: rgba(45, 45, 45, 0.45) !important;
+             background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 100%) !important;
+             box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3) !important;
+@@ -1438,7 +1452,8 @@ function initGlobalStyles() {
+     const syncClass = (cls, key) => document.documentElement.classList.toggle(cls, !!configRead(key));
+     const CLASS_KEYS = {
+         'ytaf-fix-titles': 'fixMultilineTitles',
+-        'ytaf-remove-borders': 'removeBlackBorders'
++        'ytaf-remove-borders': 'removeBlackBorders',
++        'n1tro-glass-text': 'n1troGlassText'
+     };
+     for (const [cls, key] of Object.entries(CLASS_KEYS)) {
+         syncClass(cls, key);
+@@ -1533,6 +1548,7 @@ configAddChangeListener('hideGuestSignInPrompts', () => syncAdblockHook());
  configAddChangeListener('hideEndcards', () => syncAdblockHook());
  // Max Thumbnail Quality rewrites URLs inside the same JSON.parse hook.
  configAddChangeListener('upgradeThumbnails', () => syncAdblockHook());

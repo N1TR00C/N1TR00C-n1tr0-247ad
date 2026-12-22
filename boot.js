@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.51 */
+/* N1TR0 YouTube lite v0.7.52 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -1140,7 +1140,7 @@
       '\nStocker ' + vd.stall + ' | Standbild ' + vd.freeze + ' | Speicher voll ' + stats.quota + ' (abgewartet ' + stats.qEp + 'x' + (stats.qGive + stats.qStuck ? ', erfolglos ' + (stats.qGive + stats.qStuck) : '') + ')' +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') +
       '\nTasten: nachgeholt ' + stats.kLost + ', gesperrt ' + stats.kLock + ' | Haenger ' + (stats.lag || 0) + ' ms' + (stats.lagAt ? ' (' + stats.lagAt + ')' : '') +
-      ' | Musik-Nachfrist ' + (stats.apwN ? stats.apwN + 'x (' + stats.apwAt + ')' : '0x') +
+      ' | Kapitel-Puffer: ' + stats.chap + ' | Musik-Nachfrist ' + (stats.apwN ? stats.apwN + 'x (' + stats.apwAt + ')' : '0x') +
       (vd.snap ? '\nLetzter Stocker: ' + vd.snap : '') + (vd.fsnap ? '\nLetztes Standbild: ' + vd.fsnap : '') + (vd.err ? '\nVideo-Fehler: ' + vd.err : '') +
       (miss.length ? '\nPlayer-Anpassung fehlt: ' + miss.join(', ') : '') +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
@@ -1204,10 +1204,11 @@
   var GLASS_BTN = ['.JNVg0c', '.WqNcAe', '.sWjjxf'];
   (function () {
     var extra = ['.UMztjd.CgA6bd', '.UMztjd.MYPwTc', '[class="tkZjRe"]'];
-    var css = GLASS_BTN.map(function (c) { return 'html.ytaf-remove-borders ' + c + ':not(.BZ345e):not(.BPRblb)'; })
-      .concat(extra.map(function (c) { return 'html.ytaf-remove-borders ' + c; })).join(',\n') +
+    var G = 'html.ytaf-remove-borders:not(.n1tro-glass-text) ';
+    var css = GLASS_BTN.map(function (c) { return G + c + ':not(.BZ345e):not(.BPRblb)'; })
+      .concat(extra.map(function (c) { return G + c; })).join(',\n') +
       '{background-color:rgba(45,45,45,0.45)!important;background-image:linear-gradient(180deg,rgba(255,255,255,0.12) 0%,rgba(255,255,255,0) 100%)!important;box-shadow:0 1px 4px rgba(0,0,0,0.3)!important}\n' +
-      GLASS_BTN.concat('.ltewod').map(function (c) { return 'html.ytaf-remove-borders ' + c + '.fcGEVd:not(.BZ345e)'; }).join(',\n') +
+      GLASS_BTN.concat('.ltewod').map(function (c) { return G + c + '.fcGEVd:not(.BZ345e)'; }).join(',\n') +
       '{background-color:rgba(96,96,96,0.55)!important}\n';
     var st = d.createElement('style');
     st.id = 'n1tro-glass';
@@ -1244,6 +1245,72 @@
     d.documentElement.addEventListener('keydown', function (e) { if (arrow(e)) reached = true; }, true);
     var last = Date.now(); stats.lag = 0; stats.lagAt = '';
     setInterval(function () { var n = Date.now(), l = n - last - 200; last = n; if (l > stats.lag && !d.hidden) { stats.lag = l; stats.lagAt = hms(n); } }, 200);
+  })();
+  (function () {
+    var TRACK = 'ytlr-multi-markers-player-bar-renderer [idomkey="progress-bar"]', timer = null, miss = 0;
+    var st = d.createElement('style');
+    st.id = 'n1tro-chapbuf';
+    st.textContent = TRACK + '::after{content:"";position:absolute;left:0;right:0;top:var(--n1t,0);height:var(--n1h,0);' +
+      'background-image:var(--n1b,none);pointer-events:none;z-index:3}';
+    (d.head || d.documentElement).appendChild(st);
+    stats.chap = '-';
+    function put(t, k, v) { if (t.style.getPropertyValue(k) !== v) t.style.setProperty(k, v); }
+    function shown(el) {
+      if (w.getComputedStyle(el).visibility === 'hidden') return false;
+      for (var i = 0; el && el !== d.body && i < 12; i++, el = el.parentElement) {
+        if (el.classList.contains('zylon-hidden') || +w.getComputedStyle(el).opacity < 0.05) return false;
+      }
+      return true;
+    }
+    function solid(c) { return c && c !== 'transparent' && !/,\s*0\)$/.test(c); }
+    function painted(chap) {
+      var best = null, bw = 0, all = [chap].concat([].slice.call(chap.getElementsByTagName('*'), 0, 12));
+      for (var i = 0; i < all.length; i++) {
+        if (!solid(w.getComputedStyle(all[i]).backgroundColor)) continue;
+        var r = all[i].getBoundingClientRect();
+        if (r.height && r.width > bw) { bw = r.width; best = r; }
+      }
+      return best || chap.getBoundingClientRect();
+    }
+    function draw() {
+      var t = d.querySelector(TRACK), v = n1MainVideo();
+      if (!t || !v || !(v.duration > 0 && isFinite(v.duration))) return false;
+      var ch = [], sum = 0, i, r;
+      for (i = 0; i < t.children.length; i++) {
+        if (String(t.children[i].getAttribute('idomkey')).indexOf('chapter-') !== 0) continue;
+        r = t.children[i].getBoundingClientRect();
+        if (r.width > 0) { ch.push({ el: t.children[i], l: r.left, w: r.width }); sum += r.width; }
+      }
+      if (ch.length < 2 || !shown(t)) { put(t, '--n1b', 'none'); return false; }
+      var box = t.getBoundingClientRect(), now = v.currentTime, end = now + aheadOf(v), pos = 0, stops = [], knob = -1;
+      for (i = 0; i < ch.length; i++) {
+        var a = pos / sum * v.duration, len = ch[i].w / sum * v.duration, b = a + len, left = ch[i].l - box.left;
+        pos += ch[i].w;
+        if (now >= a && now < b) knob = left + (now - a) / len * ch[i].w + 12;
+        var from = Math.max(now, a), to = Math.min(end, b);
+        if (to <= from) continue;
+        var x1 = Math.max(knob, left + (from - a) / len * ch[i].w), x2 = left + (to - a) / len * ch[i].w;
+        x1 = Math.round(x1) + 'px'; x2 = Math.round(x2) + 'px';
+        if (parseInt(x2, 10) > parseInt(x1, 10)) stops.push('transparent ' + x1, 'rgba(255,255,255,.45) ' + x1, 'rgba(255,255,255,.45) ' + x2, 'transparent ' + x2);
+      }
+      r = painted(ch[ch.length - 1].el);
+      if (w.getComputedStyle(t).position === 'static') t.style.position = 'relative';
+      put(t, '--n1t', Math.round(r.top - box.top) + 'px');
+      put(t, '--n1h', Math.round(r.height) + 'px');
+      put(t, '--n1b', stops.length ? 'linear-gradient(to right,' + stops.join(',') + ')' : 'none');
+      stats.chap = ch.length + ' Kapitel';
+      return true;
+    }
+    function tick() {
+      var ok = false;
+      timer = null;
+      try { ok = draw(); } catch (e) { stats.chap = 'Fehler'; }
+      miss = ok ? 0 : miss + 1;
+      if (miss < 3) timer = setTimeout(tick, ok ? 1000 : 500);
+    }
+    function kick() { miss = 0; if (!timer) timer = setTimeout(tick, 250); }
+    w.addEventListener('keydown', kick, true);
+    ['pause', 'play', 'seeked'].forEach(function (n) { d.addEventListener(n, function (e) { if (isVid(e)) kick(); }, true); });
   })();
   (function () {
     var root = d.documentElement, on = false, sel = '', timer = null, tries = 0;
