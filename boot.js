@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.54 */
+/* N1TR0 YouTube lite v0.7.55 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -1352,12 +1352,37 @@
     ['pause', 'play', 'seeked'].forEach(function (n) { d.addEventListener(n, function (e) { if (isVid(e)) kick(); }, true); });
   })();
   (function () {
-    var root = d.documentElement, on = false, sel = '', timer = null, tries = 0;
+    var root = d.documentElement, on = false, k4 = false, hdr = false, sel = '', timer = null, tries = 0, urls = [];
     var NAME = '[idomkey="TRANSPORT_CONTROLS_BUTTON_TYPE_PLAYBACK_SETTINGS"]';
     var st = d.createElement('style');
     st.id = 'n1tro-4k';
     (d.head || root).appendChild(st);
     stats.k4 = 'wartet';
+    function hdrType(t) {
+      t = String(t).toLowerCase();
+      var m = t.match(/(?:vp09|av01)\.([\w.]+)/), f = m ? m[1].split('.') : [];
+      if (/smpte2084|arib-std-b67/.test(t) || t.indexOf('vp9.2') > 0) return true;
+      f = f[t.indexOf('av01') >= 0 ? 6 : 5];
+      return f === '16' || f === '18';
+    }
+    try {
+      var mp = w.MediaSource.prototype, oAdd = mp.addSourceBuffer, oUrl = w.URL.createObjectURL;
+      var rec = function (ms) { return ms.__n1h || (ms.__n1h = { u: '', hdr: false }); };
+      mp.addSourceBuffer = function (type) {
+        try { if (/^video/i.test(type)) rec(this).hdr = hdrType(type); } catch (e) {}
+        return oAdd.apply(this, arguments);
+      };
+      w.URL.createObjectURL = function (o) {
+        var u = oUrl.apply(w.URL, arguments);
+        try { if (o instanceof w.MediaSource) { rec(o).u = u; urls.push(o.__n1h); if (urls.length > 6) urls.shift(); } } catch (e) {}
+        return u;
+      };
+    } catch (e) {}
+    function isHdr(v) {
+      var u = String(v.currentSrc || v.src).split('#')[0];
+      for (var i = 0; i < urls.length; i++) if (urls[i].u === u) return urls[i].hdr;
+      return false;
+    }
     function find() {
       var g = d.querySelector(NAME), how = 'Name', q = NAME;
       if (!g) {
@@ -1372,10 +1397,12 @@
       if (ic) { g = ic; q += ' yt-icon'; how += '+Symbol'; }
       var pos = w.getComputedStyle(g).position, r = g.getBoundingClientRect();
       sel = q;
-      st.textContent = (pos === 'absolute' || pos === 'fixed' ? '' : 'html.n1tro-4k ' + q + '{position:relative!important}\n') +
-        'html.n1tro-4k ' + q + '::after{content:"4K"!important;display:block;' +
+      st.textContent = (pos === 'absolute' || pos === 'fixed' ? '' : 'html.n1tro-4k ' + q + ',html.n1tro-hdr ' + q + '{position:relative!important}\n') +
+        'html.n1tro-4k ' + q + '::after,html.n1tro-hdr ' + q + '::after{content:"4K"!important;display:block;' +
         'position:absolute!important;left:50%;top:50%;width:auto;height:auto;margin:-25px 0 0 0;z-index:5;pointer-events:none;' +
-        'background:#f00;color:#fff;font:bold 14px/16px Roboto,Arial,sans-serif;padding:0 3px;border-radius:3px;letter-spacing:0;text-indent:0}';
+        'background:#f00;color:#fff;font:bold 14px/16px Roboto,Arial,sans-serif;padding:0 3px;border-radius:3px;letter-spacing:0;text-indent:0;white-space:nowrap}\n' +
+        'html.n1tro-hdr ' + q + '::after{content:"HDR"!important;margin-left:-12px}\n' +
+        'html.n1tro-4k.n1tro-hdr ' + q + '::after{content:"4K HDR"!important;margin-left:-30px}';
       stats.k4 = 'an (' + how + ', ' + pos + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ')';
       return true;
     }
@@ -1393,7 +1420,11 @@
     function check(v) {
       var is4k = !!v && (v.videoWidth >= 3840 || v.videoHeight >= 2160);
       stats.k4v = v ? v.videoWidth + 'x' + v.videoHeight : '-';
-      if (is4k !== on) { on = is4k; root.classList[on ? 'add' : 'remove']('n1tro-4k'); }
+      var h = !!v && v.videoWidth > 0 && isHdr(v);
+      if (is4k !== k4) { k4 = is4k; root.classList[k4 ? 'add' : 'remove']('n1tro-4k'); }
+      if (h !== hdr) { hdr = h; root.classList[hdr ? 'add' : 'remove']('n1tro-hdr'); }
+      if (hdr) stats.k4v += ' HDR';
+      on = k4 || hdr;
       look();
     }
     function ev(e) { if (e.target && e.target.tagName === 'VIDEO') check(e.target); }
