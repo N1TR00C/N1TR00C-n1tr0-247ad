@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.53 */
+/* N1TR0 YouTube lite v0.7.54 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -1293,34 +1293,50 @@
       });
       marked = list.map(function (p) { return p.el; });
     }
+    function edge(t, ch, x) {
+      var box = t.closest('ytlr-multi-markers-player-bar-renderer') || t, all = box.getElementsByTagName('*');
+      var best = -1, max = Math.min(all.length, 400), h = ch[0].r.height;
+      for (var i = 0; i < max; i++) {
+        var r = all[i].getBoundingClientRect(), off = Math.abs(r.right - x);
+        if (!r.width || !r.height || off > 30 || best >= 0 && off >= Math.abs(best - x)) continue;
+        if (r.height > Math.max(h, 4) * 1.5 || ch.some(function (c) { return Math.abs(c.r.right - r.right) < 1; })) continue;
+        var c = w.getComputedStyle(all[i]);
+        if (+c.opacity < 0.05 || c.visibility === 'hidden' || !(solid(c.backgroundColor) || c.backgroundImage !== 'none')) continue;
+        if (r.width < r.height * 1.3 && /%|[1-9]\dpx/.test(c.borderTopLeftRadius)) continue;
+        best = r.right;
+      }
+      return best;
+    }
     function draw() {
-      var t = d.querySelector(TRACK), v = n1MainVideo(), ch = [], sum = 0, pos = 0, list = [], stops = [], i, r;
+      var t = d.querySelector(TRACK), v = n1MainVideo(), ch = [], list = [], stops = [], i, r;
       if (!t || !v || !(v.duration > 0 && isFinite(v.duration))) return false;
       for (i = 0; i < t.children.length; i++) {
         if (String(t.children[i].getAttribute('idomkey')).indexOf('chapter-') !== 0) continue;
         r = t.children[i].getBoundingClientRect();
-        if (r.width > 0) { ch.push({ el: t.children[i], r: r }); sum += r.width; }
+        if (r.width > 0) ch.push({ el: t.children[i], r: r });
       }
       if (ch.length < 2 || !shown(t)) { over(t, []); return false; }
-      var now = v.currentTime, end = now + aheadOf(v), left = t.getBoundingClientRect().left;
+      var left = t.getBoundingClientRect().left, x0 = ch[0].r.left, pps = (ch[ch.length - 1].r.right - x0) / v.duration;
       var foc = t.classList.contains('zylon-focus') || t.querySelector('.zylon-focus') || t.parentElement.closest('.zylon-focus');
+      var xs = x0 + v.currentTime * pps, e = edge(t, ch, xs);
+      if (e >= 0) xs = e;
+      var xe = xs + aheadOf(v) * pps;
       for (i = 0; i < ch.length; i++) {
         r = ch[i].r;
-        var a = pos / sum * v.duration, len = r.width / sum * v.duration, from = Math.max(now, a), to = Math.min(end, a + len);
-        pos += r.width;
-        if (to <= from) continue;
-        var x1 = r.left + (from - a) / len * r.width, x2 = r.left + (to - a) / len * r.width, g = grey(ch[i].el, r, x1, x2);
+        var x1 = Math.max(xs, r.left), x2 = Math.min(xe, r.right);
+        if (x2 <= x1) continue;
+        var g = grey(ch[i].el, r, x1, x2);
         if (!g) {
-          if (foc && from > a) x1 += 12;
+          if (foc && xs > r.left) x1 += 12;
           if (x2 > x1) stops.push(band(Math.round(x1 - left) + 'px', Math.round(x2 - left) + 'px'));
           continue;
         }
-        var p1 = from > a ? Math.max(0, (x1 - g.r.left) / g.r.width * 100) : 0, p2 = Math.min(100, (x2 - g.r.left) / g.r.width * 100);
+        var p1 = Math.max(0, (x1 - (e >= 0 ? 1 : 10) - g.r.left) / g.r.width * 100), p2 = Math.min(100, (x2 - g.r.left) / g.r.width * 100);
         list.push({ el: g.el, bg: 'linear-gradient(to right,' + band(p1.toFixed(2) + '%', p2.toFixed(2) + '%') + ')' });
       }
       paint(list);
       over(t, stops, ch[ch.length - 1]);
-      stats.chap = ch.length + ' Kapitel' + (stops.length ? ', darueber' : list.length ? ', im Balken' : '');
+      stats.chap = ch.length + ' Kapitel' + (stops.length ? ', darueber' : list.length ? ', im Balken' : '') + (e >= 0 ? ', Kante ok' : ', Kante gerechnet');
       return true;
     }
     function tick() {
