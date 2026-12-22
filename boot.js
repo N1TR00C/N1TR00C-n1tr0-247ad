@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.52 */
+/* N1TR0 YouTube lite v0.7.53 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -1247,7 +1247,8 @@
     setInterval(function () { var n = Date.now(), l = n - last - 200; last = n; if (l > stats.lag && !d.hidden) { stats.lag = l; stats.lagAt = hms(n); } }, 200);
   })();
   (function () {
-    var TRACK = 'ytlr-multi-markers-player-bar-renderer [idomkey="progress-bar"]', timer = null, miss = 0;
+    var TRACK = 'ytlr-multi-markers-player-bar-renderer [idomkey="progress-bar"]', DARK = 'rgba(0,0,0,.3)';
+    var timer = null, miss = 0, marked = [];
     var st = d.createElement('style');
     st.id = 'n1tro-chapbuf';
     st.textContent = TRACK + '::after{content:"";position:absolute;left:0;right:0;top:var(--n1t,0);height:var(--n1h,0);' +
@@ -1263,42 +1264,63 @@
       return true;
     }
     function solid(c) { return c && c !== 'transparent' && !/,\s*0\)$/.test(c); }
-    function painted(chap) {
-      var best = null, bw = 0, all = [chap].concat([].slice.call(chap.getElementsByTagName('*'), 0, 12));
+    function grey(chap, cr, x1, x2) {
+      var hit = null, all = [chap].concat([].slice.call(chap.getElementsByTagName('*'), 0, 16));
       for (var i = 0; i < all.length; i++) {
-        if (!solid(w.getComputedStyle(all[i]).backgroundColor)) continue;
         var r = all[i].getBoundingClientRect();
-        if (r.height && r.width > bw) { bw = r.width; best = r; }
+        if (!r.height || r.left > x1 + 6 || r.right < cr.right - 2 || r.right < x2 - 2) continue;
+        var c = w.getComputedStyle(all[i]);
+        if (solid(c.backgroundColor) && !(r.width < r.height * 1.3 && /%|[1-9]\dpx/.test(c.borderTopLeftRadius))) hit = { el: all[i], r: r };
       }
-      return best || chap.getBoundingClientRect();
+      return hit;
+    }
+    function over(t, stops, last) {
+      if (stops.length) {
+        var box = t.getBoundingClientRect(), g = grey(last.el, last.r, last.r.left, last.r.right), r = g ? g.r : last.r;
+        if (w.getComputedStyle(t).position === 'static') t.style.position = 'relative';
+        put(t, '--n1t', Math.round(r.top - box.top) + 'px');
+        put(t, '--n1h', Math.round(r.height) + 'px');
+      }
+      put(t, '--n1b', stops.length ? 'linear-gradient(to right,' + stops.join(',') + ')' : 'none');
+    }
+    function band(a, b) { return 'transparent ' + a + ',' + DARK + ' ' + a + ',' + DARK + ' ' + b + ',transparent ' + b; }
+    function paint(list) {
+      marked.forEach(function (el) {
+        if (!list.some(function (p) { return p.el === el; })) el.style.removeProperty('background-image');
+      });
+      list.forEach(function (p) {
+        if (p.el.__n1b !== p.bg || !p.el.style.backgroundImage) { p.el.__n1b = p.bg; p.el.style.setProperty('background-image', p.bg, 'important'); }
+      });
+      marked = list.map(function (p) { return p.el; });
     }
     function draw() {
-      var t = d.querySelector(TRACK), v = n1MainVideo();
+      var t = d.querySelector(TRACK), v = n1MainVideo(), ch = [], sum = 0, pos = 0, list = [], stops = [], i, r;
       if (!t || !v || !(v.duration > 0 && isFinite(v.duration))) return false;
-      var ch = [], sum = 0, i, r;
       for (i = 0; i < t.children.length; i++) {
         if (String(t.children[i].getAttribute('idomkey')).indexOf('chapter-') !== 0) continue;
         r = t.children[i].getBoundingClientRect();
-        if (r.width > 0) { ch.push({ el: t.children[i], l: r.left, w: r.width }); sum += r.width; }
+        if (r.width > 0) { ch.push({ el: t.children[i], r: r }); sum += r.width; }
       }
-      if (ch.length < 2 || !shown(t)) { put(t, '--n1b', 'none'); return false; }
-      var box = t.getBoundingClientRect(), now = v.currentTime, end = now + aheadOf(v), pos = 0, stops = [], knob = -1;
+      if (ch.length < 2 || !shown(t)) { over(t, []); return false; }
+      var now = v.currentTime, end = now + aheadOf(v), left = t.getBoundingClientRect().left;
+      var foc = t.classList.contains('zylon-focus') || t.querySelector('.zylon-focus') || t.parentElement.closest('.zylon-focus');
       for (i = 0; i < ch.length; i++) {
-        var a = pos / sum * v.duration, len = ch[i].w / sum * v.duration, b = a + len, left = ch[i].l - box.left;
-        pos += ch[i].w;
-        if (now >= a && now < b) knob = left + (now - a) / len * ch[i].w + 12;
-        var from = Math.max(now, a), to = Math.min(end, b);
+        r = ch[i].r;
+        var a = pos / sum * v.duration, len = r.width / sum * v.duration, from = Math.max(now, a), to = Math.min(end, a + len);
+        pos += r.width;
         if (to <= from) continue;
-        var x1 = Math.max(knob, left + (from - a) / len * ch[i].w), x2 = left + (to - a) / len * ch[i].w;
-        x1 = Math.round(x1) + 'px'; x2 = Math.round(x2) + 'px';
-        if (parseInt(x2, 10) > parseInt(x1, 10)) stops.push('transparent ' + x1, 'rgba(255,255,255,.45) ' + x1, 'rgba(255,255,255,.45) ' + x2, 'transparent ' + x2);
+        var x1 = r.left + (from - a) / len * r.width, x2 = r.left + (to - a) / len * r.width, g = grey(ch[i].el, r, x1, x2);
+        if (!g) {
+          if (foc && from > a) x1 += 12;
+          if (x2 > x1) stops.push(band(Math.round(x1 - left) + 'px', Math.round(x2 - left) + 'px'));
+          continue;
+        }
+        var p1 = from > a ? Math.max(0, (x1 - g.r.left) / g.r.width * 100) : 0, p2 = Math.min(100, (x2 - g.r.left) / g.r.width * 100);
+        list.push({ el: g.el, bg: 'linear-gradient(to right,' + band(p1.toFixed(2) + '%', p2.toFixed(2) + '%') + ')' });
       }
-      r = painted(ch[ch.length - 1].el);
-      if (w.getComputedStyle(t).position === 'static') t.style.position = 'relative';
-      put(t, '--n1t', Math.round(r.top - box.top) + 'px');
-      put(t, '--n1h', Math.round(r.height) + 'px');
-      put(t, '--n1b', stops.length ? 'linear-gradient(to right,' + stops.join(',') + ')' : 'none');
-      stats.chap = ch.length + ' Kapitel';
+      paint(list);
+      over(t, stops, ch[ch.length - 1]);
+      stats.chap = ch.length + ' Kapitel' + (stops.length ? ', darueber' : list.length ? ', im Balken' : '');
       return true;
     }
     function tick() {
@@ -1307,6 +1329,7 @@
       try { ok = draw(); } catch (e) { stats.chap = 'Fehler'; }
       miss = ok ? 0 : miss + 1;
       if (miss < 3) timer = setTimeout(tick, ok ? 1000 : 500);
+      else if (marked.length) paint([]);
     }
     function kick() { miss = 0; if (!timer) timer = setTimeout(tick, 250); }
     w.addEventListener('keydown', kick, true);
