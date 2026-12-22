@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.58 */
+/* N1TR0 YouTube lite v0.7.59 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -1399,10 +1399,10 @@
       sel = q;
       st.textContent = (pos === 'absolute' || pos === 'fixed' ? '' : 'html.n1tro-4k ' + q + ',html.n1tro-hdr ' + q + '{position:relative!important}\n') +
         'html.n1tro-4k ' + q + '::after,html.n1tro-hdr ' + q + '::after{content:"4K"!important;display:block;' +
-        'position:absolute!important;left:50%;top:50%;width:auto;height:auto;margin:-25px 0 0 0;z-index:5;pointer-events:none;' +
-        'background:#f00;color:#fff;font:bold 14px/16px Roboto,Arial,sans-serif;padding:0 3px;border-radius:3px;letter-spacing:0;text-indent:0;white-space:nowrap}\n' +
-        'html.n1tro-hdr ' + q + '::after{content:"HDR"!important;margin-left:-12px}\n' +
-        'html.n1tro-4k.n1tro-hdr ' + q + '::after{content:"4K HDR"!important;font-size:12px;line-height:14px;margin:-26px 0 0 -23px}';
+        'position:absolute!important;left:50%;top:50%;width:23px;height:15px;margin:-25px 0 0 0;z-index:5;text-align:center;box-sizing:border-box;pointer-events:none;' +
+        'background:#f00;color:#fff;font:bold 16px/16px Roboto,Arial,sans-serif;padding:0;border-radius:3px;letter-spacing:0;text-indent:0;white-space:nowrap}\n' +
+        'html.n1tro-hdr ' + q + '::after{content:"HDR"!important;width:34px;margin-left:-12px}\n' +
+        'html.n1tro-4k.n1tro-hdr ' + q + '::after{content:"4K HDR"!important;width:47px;height:13px;font-size:13px;line-height:14px;word-spacing:-1px;margin:-25px 0 0 -23px}';
       stats.k4 = 'an (' + how + ', ' + pos + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ')';
       return true;
     }
