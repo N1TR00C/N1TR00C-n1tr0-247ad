@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.60 */
+/* N1TR0 YouTube lite v0.7.62 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -773,7 +773,7 @@
     "    var hdr=v.isHdr(),max=Math.min(v.fps>30||hdr?1440:2160,u.B.j||2160);\n" +
     "    if(!state&&!(v.qualityOrdinal<max)) return original;\n" +
     "    var ahead=el.@wc();\n" +
-    "    if(!(ahead>=(state&&!state.low?5:10)&&isFinite(ahead))){if(state) state.low=true;return original;}\n" +
+    "    if(!(ahead>=(state?(state.low?10:5):6)&&isFinite(ahead))){if(state) state.low=true;return original;}\n" +
     "    if(state){\n" +
     "      var got=u.D&&u.D.info&&u.D.info.video&&u.D.info.video.qualityOrdinal===state.q;\n" +
     "      if(got) state.requests=0;\n" +
@@ -795,6 +795,7 @@
     "    if(!best) return original;\n" +
     "    window.__n1AF&&window.__n1AF(speed,best.@xb,best.video.qualityOrdinal);\n" +
     "    if(!choice) return dip();\n" +
+    "    if(!state&&ahead<10&&speed<choice.@xb*2.5) return original;\n" +
     "    var q=el.getVideoPlaybackQuality&&el.getVideoPlaybackQuality(),total,drops,record=false;\n" +
     "    if(q&&q.totalVideoFrames>=0&&q.droppedVideoFrames>=0){\n" +
     "      total=q.totalVideoFrames;drops=q.droppedVideoFrames;\n" +
@@ -813,15 +814,17 @@
     "    state.q=choice.video.qualityOrdinal;\n" +
     "    if(record){state.frames=q.totalVideoFrames;state.drops=q.droppedVideoFrames;}\n" +
     "    state.low=false;state.requests++;\n" +
+    "    state.ja=cur.@Ja;state.keep=speed>=choice.@xb*5?3000:speed>=choice.@xb*2.5?5000:8000;\n" +
     "    window.__n1AF4&&window.__n1AF4(state.q);\n" +
     "    return result;\n" +
     "  }catch(ignore){return release();}\n" +
     "}\n";
   w.__n1AF = function (speed, rate, q) { stats.afSpeed = speed; stats.afRate = rate; stats.afBest = q; };
   w.__n1AF4 = function (q) { stats.af4 = (stats.af4 || 0) + 1; stats.afQ = q; };
+  var foundNames = null;
   function patchAutoFormats(js) {
     if (js.indexOf('n1AutoFormats') >= 0) return null;
-    var R = n1Names(js);
+    var R = foundNames = n1Names(js);
     if (!R) return null;
     var helper = AF_TPL.replace(/@([A-Za-z0-9]+)/g, function (all, k) { return R[k] || all; });
     if (/@[A-Za-z]/.test(helper.replace(/"[^"]*"/g, ''))) return null;
@@ -833,6 +836,86 @@
     stmt -= 1;
     var newAnchor = R.anchor.replace('b.' + R.field + '=' + R.X + ';', 'b.' + R.field + '=n1AutoFormats(this,' + R.X + ');');
     return js.slice(0, stmt + 1) + helper + js.slice(stmt + 1, at) + newAnchor + js.slice(at + R.anchor.length);
+  }
+  // Schneller hochschalten: Was hinter den naechsten 3-8 s noch in niedrigerer Qualitaet im Puffer liegt,
+  // wird dem Server als fehlend gemeldet und in hoher Qualitaet nachgeladen. Der alte Vorrat bleibt
+  // liegen, bis er ueberschrieben wird - geht das Nachladen schief, laeuft er einfach weiter.
+  var SW_TPL =
+    "function n1Swap(s,list){\n" +
+    "  try {\n" +
+    "    var st=s._n1AutoUhd,l=s.loader;\n" +
+    "    if(!st||st.off||st.low||st.noSwap||!(st.keep>0)||!list||!list.length||st.id!==s.videoData.videoId||\n" +
+    "       l.isSeeking()||l.isSuspended||s.N.getPlaybackRate()!==1) return list;\n" +
+    "    var off=l.@Gb()||0,add=s.videoTrack.@tl.@sq,cut=(l.getCurrentTime()+off)*1000+st.keep,out=[],hit=false,i,r,f,v,k,c,p;\n" +
+    "    if(!(cut>0&&isFinite(cut)&&add>=0)) return list;\n" +
+    "    for(i=0;i<list.length;i++){\n" +
+    "      r=list[i];f=s.@ya.@map.get(@key(r.formatId));v=f&&f.info&&f.info.video;\n" +
+    "      if(!v||v.qualityOrdinal>=st.q||r.startTimeMs+r.durationMs<=cut){out.push(r);continue;}\n" +
+    "      if(f.info.@Ja!==st.ja) return list;\n" +
+    "      if(r.startTimeMs>=cut){hit=true;continue;}\n" +
+    "      k=f.index.@at(cut/1000-off);\n" +
+    "      if(f.index.@at((r.startTimeMs+r.durationMs)/1000-off-.05)+add!==r.@to) return list;\n" +
+    "      if(!(k+add>=r.@from&&k+add<r.@to)){out.push(r);continue;}\n" +
+    "      c={};for(p in r) if(Object.prototype.hasOwnProperty.call(r,p)) c[p]=r[p];\n" +
+    "      c.@to=k+add;c.durationMs=(f.index.@end(k)+off)*1000-r.startTimeMs;\n" +
+    "      if(!(c.durationMs>0&&c.durationMs<r.durationMs)) return list;\n" +
+    "      out.push(c);hit=true;\n" +
+    "    }\n" +
+    "    return hit?out:list;\n" +
+    "  }catch(ignore){return list;}\n" +
+    "}\n" +
+    "function n1SwapReq(s,b){\n" +
+    "  try {\n" +
+    "    var st=s._n1AutoUhd,old=b.@Sb,now=n1Swap(s,old),raw,i,f,v,front=0;\n" +
+    "    if(!st) return;\n" +
+    "    raw=@CZraw(s,s.videoTrack).@Sb;\n" +
+    "    if(n1Swap(s,raw)===raw){st.tries=0;return;}\n" +
+    "    for(i=0;i<raw.length;i++){\n" +
+    "      f=s.@ya.@map.get(@key(raw[i].formatId));v=f&&f.info&&f.info.video;\n" +
+    "      if(v&&v.qualityOrdinal>=st.q) front=Math.max(front,raw[i].startTimeMs+raw[i].durationMs);\n" +
+    "    }\n" +
+    "    if(front>(st.front||0)+500){st.front=front;st.tries=0;}\n" +
+    "    st.tries=(st.tries||0)+1;\n" +
+    "    if(st.tries>4){st.noSwap=true;window.__n1Sw&&window.__n1Sw(-1);return;}\n" +
+    "    if(st.swq!==st.q){st.swq=st.q;st.swaps=(st.swaps||0)+1;if(st.swaps>4){st.noSwap=true;return;}window.__n1Sw&&window.__n1Sw(st.keep);}\n" +
+    "    b.@Sb=now;\n" +
+    "    b.@yk=b.@yk.filter(function(x){var g=s.@ya.@map.get(@key(x.formatId)),u=g&&g.info&&g.info.video;return !u||u.qualityOrdinal>=st.q;});\n" +
+    "  }catch(ignore){}\n" +
+    "}\n" +
+    "function n1SwapGate(s,t,ahead){\n" +
+    "  try{var raw=@CZraw(s,s.videoTrack).@Sb,l=n1Swap(s,raw);return l===raw?ahead:Math.min(ahead,@GZ(l,t));}catch(ignore){return ahead;}\n" +
+    "}\n" +
+    "function @CZ(a,b){var r=@CZraw(a,b),l;if(b!==a.videoTrack) return r;l=n1Swap(a,r.@Sb);return l===r.@Sb?r:{@Sb:l,@yk:r.@yk};}\n";
+  w.__n1Sw = function (keep) { if (keep < 0) stats.swBad = (stats.swBad || 0) + 1; else { stats.sw = (stats.sw || 0) + 1; stats.swKeep = keep; } };
+  function patchSwap(js) {
+    if (js.indexOf('n1SwapReq') >= 0) return null;
+    var R = foundNames, h, m;
+    foundNames = null;
+    if (!R) return null;
+    h = near(js, '=a.loader.isSeeking();var c={', /function ([\w$]+)\(a,b\)\{[\w$]+\(a\);a\.loader\.([\w$]+)\(\);a=a\.loader\.isSeeking\(\);var c=\{([\w$]+):\[\],([\w$]+):\[\]\},d,e;return\(e=\(d=b\.([\w$]+)\)==null\?void 0:d\.[\w$]+\(a\)\)!=null\?e:c\}/, 120, 160, true);
+    if (h.length !== 1) return null;
+    var cz = h[0]; R.CZ = cz[1]; R.CZraw = 'n1Raw'; R.Gb = cz[2]; R.Sb = cz[3]; R.yk = cz[4]; R.tl = cz[5];
+    var S = R.Sb.replace(/\$/g, '\\$&');
+    m = near(js, 'pEvict:"1"', new RegExp('=a\\.([\\w$]+)\\.([\\w$]+)\\.get\\(([\\w$]+)\\(a\\.' + S + '\\[g\\]\\.formatId\\)\\),v=Math\\.max\\(m,k\\);k=t\\.index\\.([\\w$]+)\\(v\\+a\\.j/1E3\\);m=t\\.index\\.getStartTime\\(k\\);var y=k\\+ \\+\\(Math\\.abs\\(m-\\s*v\\)>a\\.j/1E3\\);v=y\\+a\\.([\\w$]+);'), 420, 20);
+    if (!m) return null;
+    R.ya = m[1]; R.map = m[2]; R.key = m[3]; R.at = m[4]; R.sq = m[5];
+    m = near(js, 'pEvict:"1"', /v=t\.index\.([\w$]+)\(m\);m-=[\s\S]{0,60}?k=m\+a\.[\w$]+;t=t\.index\.\1\(m\)\*1E3;q\.([\w$]+)=k;q\.durationMs=t-q\.startTimeMs;q\.([\w$]+)<=q\.\2&&e\.push\(q\)/, 0, 900);
+    if (!m) return null;
+    R.end = m[1]; R.to = m[2]; R.from = m[3];
+    var gate = near(js, '}else e=d,a=c;return{', new RegExp('=([\\w$]+)\\(a\\.[\\w$]+\\.' + S + ',b\\);a=\\1\\(a\\.[\\w$]+\\.' + S + ',b\\)\\}else e=d,a=c;return\\{'), 80, 30, true);
+    if (gate.length !== 1) return null;
+    R.GZ = gate[0][1];
+    var req = near(js, '=n1AutoFormats(this,', /b\.[\w$]+=n1AutoFormats\(this,[\w$]+\);/, 20, 60, true);
+    if (req.length !== 1 || js.slice(Math.max(0, req[0].at - 2500), req[0].at).indexOf(',' + R.Sb + ':e,' + R.yk + ':g,') < 0) return null;
+    var helper = SW_TPL.replace(/@([A-Za-z0-9]+)/g, function (all, k) { return R[k] || all; });
+    if (/@[A-Za-z]/.test(helper)) return null;
+    var edits = [
+      [cz.at, cz[0], function () { return cz[0].replace('function ' + cz[1] + '(', function () { return 'function n1Raw('; }) + '\n' + helper; }],
+      [gate[0].at, gate[0][0], function () { return gate[0][0].replace('a=c;return{', 'a=n1SwapGate(a,b,c);return{'); }],
+      [req[0].at, req[0][0], function () { return req[0][0] + 'n1SwapReq(this,b);'; }]
+    ].sort(function (a, b) { return b[0] - a[0]; });
+    for (var i = 0; i < edits.length; i++) js = js.slice(0, edits[i][0]) + edits[i][2]() + js.slice(edits[i][0] + edits[i][1].length);
+    return js;
   }
   var PERF_OLD = '.L("html5_disable_performance_downgrade")';
   function patchPerf(js) {
@@ -853,6 +936,8 @@
     if (lastPatch.audioOnly && (r = patchAtvMse(out))) { out = r; lastPatch.atvMse = true; }
     stats.aoP = lastPatch.audioOnly ? 'als Video' + (lastPatch.atvMse ? ' (Speicher wie Video)' : '') : 'Stelle nicht gefunden';
     if (lastPatch.autoSize && lastPatch.quota && (r = patchAutoFormats(out))) { out = r; lastPatch.autoFormats = true; }
+    if (lastPatch.autoFormats && (r = patchSwap(out))) { out = r; lastPatch.swap = true; }
+    stats.swapP = lastPatch.swap ? 'an' : 'Stelle nicht gefunden';
     stats.autoP = lastPatch.autoSize ? (lastPatch.autoFormats ? 'bis 4K' : 'Fenster 4K') : 'Stelle nicht gefunden';
     stats.quotaP = lastPatch.quota ? 'abwarten' : 'Stelle nicht gefunden';
     return (lastPatch.buf || lastPatch.loud || lastPatch.quota || lastPatch.perf || lastPatch.autoSize || lastPatch.audioOnly) ? out : null;
@@ -876,6 +961,7 @@
       clearTimeout(timer);
       if (done) return;
       var js = x.status >= 200 && x.status < 300 ? x.responseText : '';
+      x.response = x.responseText = '';
       var out = js ? patchPlayerJs(js) : null, lp = lastPatch;
       js = null;
       if (!out) { plain(x.status >= 200 && x.status < 300 ? 'Stelle nicht gefunden' : 'Ladefehler ' + x.status); return; }
@@ -1130,12 +1216,14 @@
     var miss = [];
     if (stats.quotaP === 'Stelle nicht gefunden') miss.push('Speicher');
     if (stats.autoP && stats.autoP !== 'bis 4K') miss.push('Auto');
+    if (stats.swapP === 'Stelle nicht gefunden') miss.push('Schnell-Hochschalten');
     if (stats.aoP === 'Stelle nicht gefunden') miss.push('Musik');
     if (stats.perfP === 'Stelle nicht gefunden') miss.push('Leistung');
     if (LOUD_OFF && /nicht gefunden|fehler|limit/i.test(stats.loudP)) miss.push('Lautstaerke');
     box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | Relay ' + stats.relay + ' | Fehler: YouTube ' + stats.apiFail + (stats.last ? ' (' + stats.last + ')' : '') +
       ', Verlauf ' + hist.fail + ', Video ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
       '\nAuto: ' + (stats.af4 ? 'Wahl ' + stats.af4 + 'x ' + stats.afQ + 'p' : 'noch keine Wahl') +
+      (stats.sw ? ' | Vorrat ersetzt ' + stats.sw + 'x ab +' + stats.swKeep / 1000 + ' s' + (stats.swBad ? ' (aufgegeben ' + stats.swBad + 'x)' : '') : '') +
       (stats.afSpeed ? ' | Leitung ' + (stats.afSpeed * 8 / 1e6).toFixed(0) + ', ' + stats.afBest + 'p braucht ' + (stats.afRate * 8 * 1.35 / 1e6).toFixed(0) + ' Mbit/s' : '') +
       '\nStocker ' + vd.stall + ' | Standbild ' + vd.freeze + ' | Speicher voll ' + stats.quota + ' (abgewartet ' + stats.qEp + 'x' + (stats.qGive + stats.qStuck ? ', erfolglos ' + (stats.qGive + stats.qStuck) : '') + ')' +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') +
@@ -1293,16 +1381,26 @@
       });
       marked = list.map(function (p) { return p.el; });
     }
+    var edgeEl = null;
+    function edgeOk(el, r, x, h, ch) {
+      if (!r.width || !r.height || Math.abs(r.right - x) > 30) return false;
+      if (r.height > Math.max(h, 4) * 1.5 || ch.some(function (c) { return Math.abs(c.r.right - r.right) < 1; })) return false;
+      var c = w.getComputedStyle(el);
+      if (+c.opacity < 0.05 || c.visibility === 'hidden' || !(solid(c.backgroundColor) || c.backgroundImage !== 'none')) return false;
+      return !(r.width < r.height * 1.3 && /%|[1-9]\dpx/.test(c.borderTopLeftRadius));
+    }
     function edge(t, ch, x) {
+      if (edgeEl && edgeEl.isConnected) {
+        var er = edgeEl.getBoundingClientRect();
+        if (Math.abs(er.right - x) <= 4 && edgeOk(edgeEl, er, x, ch[0].r.height, ch)) return er.right;
+      }
+      edgeEl = null;
       var box = t.closest('ytlr-multi-markers-player-bar-renderer') || t, all = box.getElementsByTagName('*');
       var best = -1, max = Math.min(all.length, 400), h = ch[0].r.height;
       for (var i = 0; i < max; i++) {
         var r = all[i].getBoundingClientRect(), off = Math.abs(r.right - x);
-        if (!r.width || !r.height || off > 30 || best >= 0 && off >= Math.abs(best - x)) continue;
-        if (r.height > Math.max(h, 4) * 1.5 || ch.some(function (c) { return Math.abs(c.r.right - r.right) < 1; })) continue;
-        var c = w.getComputedStyle(all[i]);
-        if (+c.opacity < 0.05 || c.visibility === 'hidden' || !(solid(c.backgroundColor) || c.backgroundImage !== 'none')) continue;
-        if (r.width < r.height * 1.3 && /%|[1-9]\dpx/.test(c.borderTopLeftRadius)) continue;
+        if (best >= 0 && off >= Math.abs(best - x) || !edgeOk(all[i], r, x, h, ch)) continue;
+        edgeEl = all[i];
         best = r.right;
       }
       return best;
