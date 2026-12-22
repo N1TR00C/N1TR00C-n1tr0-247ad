@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.50 */
+/* N1TR0 YouTube lite v0.7.51 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -769,8 +769,8 @@
     "    var el=p.@Cb();\n" +
     "    if((el.isPaused()&&!state)||el.isSeeking()||l.isSeeking()) return original;\n" +
     "    var cur=d.C&&d.C.video?d.C:u.D&&u.D.info,v=cur&&cur.video;\n" +
-    "    if(!v||cur.@Ja!==\"9\"||cur.isEncrypted()||v.isHdr()||!(v.fps>0&&v.fps<=30)) return original;\n" +
-    "    var max=Math.min(2160,u.B.j||2160);\n" +
+    "    if(!v||(cur.@Ja!==\"9\"&&cur.@Ja!==\"9h\")||cur.isEncrypted()||!(v.fps>0&&v.fps<=60)) return original;\n" +
+    "    var hdr=v.isHdr(),max=Math.min(v.fps>30||hdr?1440:2160,u.B.j||2160);\n" +
     "    if(!state&&!(v.qualityOrdinal<max)) return original;\n" +
     "    var ahead=el.@wc();\n" +
     "    if(!(ahead>=(state&&!state.low?5:10)&&isFinite(ahead))){if(state) state.low=true;return original;}\n" +
@@ -785,7 +785,7 @@
     "    for(i=0;i<formats.length;i++){\n" +
     "      f=formats[i];t=f.video;\n" +
     "      if(!t||!(t.qualityOrdinal>=1080&&t.qualityOrdinal<=max)||!(t.width>=t.height)||t.fps!==v.fps||\n" +
-    "         !@NH(f)||f.@Ja!==cur.@Ja||f.containerType!==cur.containerType||t.isHdr()||f.isEncrypted()||!(f.@xb>16000)) continue;\n" +
+    "         !@NH(f)||f.@Ja!==cur.@Ja||f.containerType!==cur.containerType||t.isHdr()!==hdr||f.isEncrypted()||!(f.@xb>16000)) continue;\n" +
     "      b=best&&best.video.qualityOrdinal;\n" +
     "      if(!best||t.qualityOrdinal>b||(t.qualityOrdinal===b&&f.@xb<best.@xb)) best=f;\n" +
     "      if(speed<f.@xb*(state&&!state.low&&f.id===state.fid?1.12:1.35)) continue;\n" +
@@ -1110,18 +1110,6 @@
       }
     }, 500);
   }
-  function stallInfo() {
-    return '\nStocker: ' + vd.stall + (vd.snap ? ' | letzter: ' + vd.snap : '') +
-      '\nStandbild: ' + vd.freeze + (vd.fsnap ? ' | letztes: ' + vd.fsnap : '') +
-      '\nVideo-Anfragen: Abbrueche ' + mStat.abort + ' | Fehler ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
-      ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') + ' | Neu geladen ' + vd.loads +
-      '\nVideo-Fehler: ' + (vd.err || 'keine') + ' | Speicher voll: ' + stats.quota + (stats.quotaAt ? ' (' + stats.quotaAt + ')' : '') +
-      ' | ' + (stats.quotaP || 'wartet') + ': ' + stats.qEp + 'x' + (stats.qGive ? ', aufgegeben ' + stats.qGive : '') + (stats.qStuck ? ', stand ' + stats.qStuck : '') + ' | JS-Speicher ' + memInfo() +
-      '\nTasten: Loslassen nachgeholt ' + stats.kLost + ' | gesperrt ' + stats.kLock + ' | spaeteste ' + Math.round(stats.kLate) + ' ms' + (stats.kLateAt ? ' (' + stats.kLateAt + ')' : '') +
-      ' | laengster Haenger ' + (stats.lag || 0) + ' ms' + (stats.lagAt ? ' (' + stats.lagAt + ')' : '') +
-      '\nMusik-Nachfrist: ' + (stats.apwHook ? (stats.apwN ? stats.apwN + 'x (lief an ' + (stats.apwOk || 0) + ', Meldung ' + (stats.apwFail || 0) + ', letzte ' + stats.apwAt + ')' : 'bereit') : 'wartet') +
-      ' | Lieder wie Video: ' + (stats.atvN || 0) + 'x | 4K-Logo: ' + stats.k4 + ', Bild ' + (stats.k4v || '-');
-  }
   var started = Date.now(), box = null, boxTimer = null;
   function showBox() {
     var keep = showInfo || (stats.apiFail > 0 && stats.apiOk === 0);
@@ -1138,13 +1126,23 @@
         'color:#8ef7c9;font:19px monospace;padding:10px 14px;white-space:pre;pointer-events:none;border-radius:6px';
       d.body.appendChild(box);
     }
-    if (grayTick++ % 3 === 0) { try { stats.gray = grayButtons(); } catch (e) { stats.gray = '?'; } }
-    box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | ' + (cfg.uiMode || 'animation') + ' | ' + (stats.mode || 'Relay') + ' | Relay: ' + stats.relay + ' (' + stats.relayed + ') | Schriften: ' + stats.fonts + '\n' +
-      'API ok: ' + stats.apiOk + ' | Fehler: ' + stats.apiFail + (stats.last ? ' (letzter: ' + stats.last + ')' : '') + ' | 4K-Puffer: ' + stats.buf + ' | Auto: ' + (stats.autoP || 'wartet') + (stats.af4 ? ' Wahl ' + stats.af4 + 'x ' + stats.afQ + 'p' : '') + (stats.afSpeed ? ' (Leitung ' + (stats.afSpeed * 8 / 1e6).toFixed(0) + ' / ' + stats.afBest + 'p braucht ' + (stats.afRate * 8 * 1.35 / 1e6).toFixed(0) + ' Mbit/s)' : '') + ', Musik: ' + (stats.aoP || 'wartet') + (stats.aoN ? ' ' + stats.aoN + 'x' : '') + ', Leistungssperre ' + (stats.perfP || 'wartet') + ' (' + stats.perfCap + ') | Lautstaerke: ' + (LOUD_OFF ? 'Original (' + stats.loudP + (stats.loudLock ? ', gesperrt ' + stats.loudLock + 'x' : '') + ', ' + (stats.loud + (w.__n1troLoudParse || 0)) + ' Antw.)' : 'YouTube') + '\n' +
-      'Verlauf ok: ' + hist.ok + ' | Fehler: ' + hist.fail + ' | Anmeldung: ' + (currentBearer() ? 'ja' : 'nein') +
-      ' | Punkte-Fix: ' + (stats.dots || 0) +
-      '\nGraue Buttons: ' + (stats.gray || '...') +
-      '\nVideo (' + (stats.xhrMode ? 'XHR-Modus' : 'fetch-Modus') + '): ' + mediaInfo() + stallInfo() +
+    mediaInfo();
+    var miss = [];
+    if (stats.quotaP === 'Stelle nicht gefunden') miss.push('Speicher');
+    if (stats.autoP && stats.autoP !== 'bis 4K') miss.push('Auto');
+    if (stats.aoP === 'Stelle nicht gefunden') miss.push('Musik');
+    if (stats.perfP === 'Stelle nicht gefunden') miss.push('Leistung');
+    if (LOUD_OFF && /nicht gefunden|fehler|limit/i.test(stats.loudP)) miss.push('Lautstaerke');
+    box.textContent = 'N1TR0 v' + (cfg.version || '?') + ' | Relay ' + stats.relay + ' | Fehler: YouTube ' + stats.apiFail + (stats.last ? ' (' + stats.last + ')' : '') +
+      ', Verlauf ' + hist.fail + ', Video ' + (mStat.fail + mStat.bad) + (mStat.lastBad ? ' (' + mStat.lastBad + ')' : '') +
+      '\nAuto: ' + (stats.af4 ? 'Wahl ' + stats.af4 + 'x ' + stats.afQ + 'p' : 'noch keine Wahl') +
+      (stats.afSpeed ? ' | Leitung ' + (stats.afSpeed * 8 / 1e6).toFixed(0) + ', ' + stats.afBest + 'p braucht ' + (stats.afRate * 8 * 1.35 / 1e6).toFixed(0) + ' Mbit/s' : '') +
+      '\nStocker ' + vd.stall + ' | Standbild ' + vd.freeze + ' | Speicher voll ' + stats.quota + ' (abgewartet ' + stats.qEp + 'x' + (stats.qGive + stats.qStuck ? ', erfolglos ' + (stats.qGive + stats.qStuck) : '') + ')' +
+      ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') +
+      '\nTasten: nachgeholt ' + stats.kLost + ', gesperrt ' + stats.kLock + ' | Haenger ' + (stats.lag || 0) + ' ms' + (stats.lagAt ? ' (' + stats.lagAt + ')' : '') +
+      ' | Musik-Nachfrist ' + (stats.apwN ? stats.apwN + 'x (' + stats.apwAt + ')' : '0x') +
+      (vd.snap ? '\nLetzter Stocker: ' + vd.snap : '') + (vd.fsnap ? '\nLetztes Standbild: ' + vd.fsnap : '') + (vd.err ? '\nVideo-Fehler: ' + vd.err : '') +
+      (miss.length ? '\nPlayer-Anpassung fehlt: ' + miss.join(', ') : '') +
       (stats.errors.length ? '\nJS: ' + stats.errors.join('\nJS: ') : '');
   }
   if (showInfo) boxTimer = w.setInterval(showBox, 2000);
@@ -1298,19 +1296,4 @@
     d.addEventListener('emptied', ev, true);
     w.addEventListener('keydown', function () { check(n1MainVideo()); }, true);
   })();
-  function grayButtons() {
-    var all = d.body ? d.body.getElementsByTagName('*') : [], out = [];
-    for (var i = 0; i < all.length && i < 4000 && out.length < 5; i++) {
-      var el = all[i];
-      if (typeof el.className !== 'string' || !el.className) continue;
-      var bg = w.getComputedStyle(el).backgroundColor;
-      if (bg !== 'rgb(55, 55, 55)') continue;
-      var r = el.getBoundingClientRect();
-      if (!r.width || r.top < 0 || r.top > (w.innerHeight || 1080)) continue;
-      var c = '.' + el.className.split(/\s+/).filter(Boolean).slice(0, 3).join('.');
-      if (out.indexOf(c) === -1) out.push(c);
-    }
-    return out.length ? out.join(' ') : 'keine';
-  }
-  var grayTick = 0;
 })(window, document);
