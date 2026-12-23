@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.64 */
+/* N1TR0 YouTube lite v0.7.65 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -1045,6 +1045,107 @@
       });
     })();
   }
+  // N1TR0: Grosse Video-Pakete in kleinen Stuecken in den Puffer legen. Der Relay liefert jede Antwort
+  // erst komplett; am Stueck muesste dafuer entsprechend viel Puffer frei sein. In Stuecken laesst sich
+  // der Puffer fast ganz nutzen. Fuer den Player sieht es wie ein einziges appendBuffer aus.
+  // Abschalten zum Vergleichen: ?slice=0 an die App-URL haengen.
+  stats.pkMax = 0; stats.pkN = 0; stats.pkWait = 0; stats.pkWaitMax = 0; stats.pkGive = 0; stats.pk = 'aus';
+  (function () {
+    var SLICE = 512 * 1024, MIN = 768 * 1024, RETRY = 200, STUCK = 8000;
+    var SB = w.SourceBuffer && w.SourceBuffer.prototype, MP = w.MediaSource && w.MediaSource.prototype;
+    var ud = SB && Object.getOwnPropertyDescriptor(SB, 'updating');
+    if (!SB || !MP || !ud || !ud.get || !ud.configurable) return;
+    var off = /[?&]slice=0(&|$)/.test(w.location.search || '');
+    var oAppend = SB.appendBuffer, oAbort = SB.abort, oRemove = SB.remove, oAdd = MP.addSourceBuffer;
+    function busy(sb) { return ud.get.call(sb); }
+    function fire(sb, type) { var ev = d.createEvent('Event'); ev.initEvent(type, false, false); sb.dispatchEvent(ev); }
+    function isQuota(e) { return !!e && (e.name === 'QuotaExceededError' || e.code === 22); }
+    function endWait(p) {
+      if (!p.waitAt) return;
+      stats.pkWaitMax = Math.max(stats.pkWaitMax, Date.now() - p.waitAt);
+      p.waitAt = 0;
+    }
+    function stuck(p) {
+      var v = n1MainVideo(), t = v ? v.currentTime : -1, now = Date.now();
+      if (t !== p.t || (v && v.paused)) { p.t = t; p.tAt = now; }
+      return now - p.tAt > STUCK;
+    }
+    function step(sb, p) {
+      p.timer = 0;
+      if (sb.__n1p !== p) return;
+      try {
+        oAppend.call(sb, p.data.subarray(p.pos, p.pos + SLICE));
+        p.pos += SLICE; p.fly = true;
+        endWait(p);
+      } catch (e) {
+        if (isQuota(e)) {
+          if (!p.waitAt) { p.waitAt = p.tAt = Date.now(); p.t = -2; stats.pkWait++; }
+          if (!stuck(p)) { p.timer = setTimeout(function () { step(sb, p); }, RETRY); return; }
+        }
+        endWait(p);
+        stats.pkGive++;
+        sb.__n1p = null;
+        fire(sb, 'updateend');
+      }
+    }
+    // Vor allen Listenern des Players angemeldet, damit Zwischen-Ereignisse nicht bei ihm ankommen
+    function watch(sb) {
+      sb.__n1w = true;
+      sb.addEventListener('updatestart', function (e) {
+        var p = sb.__n1p; if (!p) return;
+        if (p.begun) e.stopImmediatePropagation(); else p.begun = true;
+      });
+      sb.addEventListener('update', function (e) {
+        var p = sb.__n1p; if (p && p.pos < p.data.length) e.stopImmediatePropagation();
+      });
+      sb.addEventListener('error', function () { sb.__n1p = null; });
+      sb.addEventListener('updateend', function (e) {
+        var p = sb.__n1p; if (!p) return;
+        if (busy(sb)) { e.stopImmediatePropagation(); return; }
+        p.fly = false;
+        if (p.pos >= p.data.length) { sb.__n1p = null; return; }
+        e.stopImmediatePropagation();
+        step(sb, p);
+      });
+    }
+    MP.addSourceBuffer = function () {
+      var sb = oAdd.apply(this, arguments);
+      try { if (!sb.__n1w) watch(sb); } catch (e) {}
+      return sb;
+    };
+    SB.appendBuffer = function (data) {
+      var n = (data && data.byteLength) || 0;
+      if (n > stats.pkMax) stats.pkMax = n;
+      if (off || !this.__n1w || n <= MIN) {
+        if (this.__n1p) throw new DOMException('SourceBuffer is updating', 'InvalidStateError');
+        return oAppend.call(this, data);
+      }
+      if (this.__n1p) throw new DOMException('SourceBuffer is updating', 'InvalidStateError');
+      var u = data.buffer ? new Uint8Array(data.buffer, data.byteOffset, n) : new Uint8Array(data);
+      // Passt schon das erste Stueck nicht, kommt der Fehler wie gewohnt beim Player an
+      oAppend.call(this, u.subarray(0, SLICE));
+      this.__n1p = { data: u, pos: SLICE, fly: true, begun: false, timer: 0, waitAt: 0, t: -2, tAt: 0 };
+      stats.pkN++;
+    };
+    SB.abort = function () {
+      var p = this.__n1p;
+      this.__n1p = null;
+      if (p && p.timer) { clearTimeout(p.timer); endWait(p); }
+      var r = oAbort.apply(this, arguments);
+      if (p && !p.fly) { fire(this, 'abort'); fire(this, 'updateend'); }
+      return r;
+    };
+    SB.remove = function () {
+      if (this.__n1p) throw new DOMException('SourceBuffer is updating', 'InvalidStateError');
+      return oRemove.apply(this, arguments);
+    };
+    Object.defineProperty(SB, 'updating', {
+      configurable: true, enumerable: ud.enumerable,
+      get: function () { return !!this.__n1p || busy(this); }
+    });
+    if (!off) stats.pk = 'an';
+  })();
+  w.__n1troStats = stats;
   stats.quota = 0; stats.quotaAt = '';
   if (showInfo && w.SourceBuffer && w.SourceBuffer.prototype && typeof w.SourceBuffer.prototype.appendBuffer === 'function') {
     (function () {
@@ -1263,6 +1364,8 @@
       (stats.afSpeed ? ' | Leitung ' + (stats.afSpeed * 8 / 1e6).toFixed(0) + ', ' + stats.afBest + 'p braucht ' + (stats.afRate * 8 * 1.35 / 1e6).toFixed(0) + ' Mbit/s' : '') +
       '\nStocker ' + vd.stall + ' | Standbild ' + vd.freeze + ' | Speicher voll ' + stats.quota + ' (abgewartet ' + stats.qEp + 'x' + (stats.qGive + stats.qStuck ? ', erfolglos ' + (stats.qGive + stats.qStuck) : '') + ')' +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') +
+      '\nPakete: ' + (stats.pk === 'an' ? 'Aufteilung an' : 'Aufteilung aus') + ' | groesstes ' + (stats.pkMax / 1048576).toFixed(1) + ' MB | geteilt ' + stats.pkN +
+      'x | auf Platz gewartet ' + stats.pkWait + 'x (max ' + (stats.pkWaitMax / 1000).toFixed(1) + ' s)' + (stats.pkGive ? ' | aufgegeben ' + stats.pkGive + 'x' : '') +
       '\nTasten: nachgeholt ' + stats.kLost + ', gesperrt ' + stats.kLock + ' | Haenger ' + (stats.lag || 0) + ' ms' + (stats.lagAt ? ' (' + stats.lagAt + ')' : '') +
       ' | Kapitel-Puffer: ' + stats.chap + ' | Musik-Nachfrist ' + (stats.apwN ? stats.apwN + 'x (' + stats.apwAt + ')' : '0x') +
       (vd.snap ? '\nLetzter Stocker: ' + vd.snap : '') + (vd.fsnap ? '\nLetztes Standbild: ' + vd.fsnap : '') + (vd.err ? '\nVideo-Fehler: ' + vd.err : '') +
