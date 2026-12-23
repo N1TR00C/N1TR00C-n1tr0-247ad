@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.65 */
+/* N1TR0 YouTube lite v0.7.66 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -1045,18 +1045,21 @@
       });
     })();
   }
-  // N1TR0: Grosse Video-Pakete in kleinen Stuecken in den Puffer legen. Der Relay liefert jede Antwort
-  // erst komplett; am Stueck muesste dafuer entsprechend viel Puffer frei sein. In Stuecken laesst sich
-  // der Puffer fast ganz nutzen. Fuer den Player sieht es wie ein einziges appendBuffer aus.
-  // Abschalten zum Vergleichen: ?slice=0 an die App-URL haengen.
+  // N1TR0: Notnagel fuer grosse Video-Pakete. Normal geht jedes Paket am Stueck in den Puffer. Nur wenn
+  // es nicht hineinpasst UND der Vorrat unter LOW Sekunden faellt, wird es in Stuecken nachgelegt, statt
+  // zu warten, bis der Puffer fast leer ist. Fuer den Player sieht es wie ein einziges appendBuffer aus.
+  var lastKey = 0;
+  w.addEventListener('keydown', function () { lastKey = Date.now(); }, true);
   stats.pkMax = 0; stats.pkN = 0; stats.pkWait = 0; stats.pkWaitMax = 0; stats.pkGive = 0; stats.pk = 'aus';
   (function () {
-    var SLICE = 512 * 1024, MIN = 768 * 1024, RETRY = 200, STUCK = 8000;
+    var SLICE = 1024 * 1024, MIN = 1536 * 1024, RETRY = 300, STUCK = 8000, LOW = 6;
     var SB = w.SourceBuffer && w.SourceBuffer.prototype, MP = w.MediaSource && w.MediaSource.prototype;
     var ud = SB && Object.getOwnPropertyDescriptor(SB, 'updating');
     if (!SB || !MP || !ud || !ud.get || !ud.configurable) return;
-    var off = /[?&]slice=0(&|$)/.test(w.location.search || '');
     var oAppend = SB.appendBuffer, oAbort = SB.abort, oRemove = SB.remove, oAdd = MP.addSourceBuffer;
+    function ahead() { var v = n1MainVideo(); return v ? aheadOf(v) : 0; }
+    // Genug Vorrat (oder es wird gerade gescrollt und reicht noch): nichts tun, nur spaeter nachsehen
+    function calm() { var a = ahead(); return a > LOW || (a > 3 && Date.now() - lastKey < 400); }
     function busy(sb) { return ud.get.call(sb); }
     function fire(sb, type) { var ev = d.createEvent('Event'); ev.initEvent(type, false, false); sb.dispatchEvent(ev); }
     function isQuota(e) { return !!e && (e.name === 'QuotaExceededError' || e.code === 22); }
@@ -1073,6 +1076,7 @@
     function step(sb, p) {
       p.timer = 0;
       if (sb.__n1p !== p) return;
+      if (!p.waitAt && calm()) { p.timer = setTimeout(function () { step(sb, p); }, 250); return; }
       try {
         oAppend.call(sb, p.data.subarray(p.pos, p.pos + SLICE));
         p.pos += SLICE; p.fly = true;
@@ -1116,11 +1120,9 @@
     SB.appendBuffer = function (data) {
       var n = (data && data.byteLength) || 0;
       if (n > stats.pkMax) stats.pkMax = n;
-      if (off || !this.__n1w || n <= MIN) {
-        if (this.__n1p) throw new DOMException('SourceBuffer is updating', 'InvalidStateError');
-        return oAppend.call(this, data);
-      }
       if (this.__n1p) throw new DOMException('SourceBuffer is updating', 'InvalidStateError');
+      try { return oAppend.call(this, data); }
+      catch (e) { if (!isQuota(e) || !this.__n1w || n <= MIN || calm()) throw e; }
       var u = data.buffer ? new Uint8Array(data.buffer, data.byteOffset, n) : new Uint8Array(data);
       // Passt schon das erste Stueck nicht, kommt der Fehler wie gewohnt beim Player an
       oAppend.call(this, u.subarray(0, SLICE));
@@ -1143,7 +1145,7 @@
       configurable: true, enumerable: ud.enumerable,
       get: function () { return !!this.__n1p || busy(this); }
     });
-    if (!off) stats.pk = 'an';
+    stats.pk = 'an';
   })();
   w.__n1troStats = stats;
   stats.quota = 0; stats.quotaAt = '';
@@ -1377,7 +1379,7 @@
   var DOT_KEY = 'n1tro-dotbg-v1', DOT_FIXED = ['.QFqCxd:before'];
   var dotSel = [];
   try { dotSel = JSON.parse(localStorage.getItem(DOT_KEY) || '[]') || []; } catch (e) { dotSel = []; }
-  var dotStyle = null, dotScans = 0, dotLast = 0;
+  var dotStyle = null, dotScans = 0, dotLast = 0, dotTimer = null;
   function applyDots() {
     var all = DOT_FIXED.concat(dotSel);
     if (!dotStyle) {
@@ -1426,7 +1428,8 @@
   }
   applyDots();
   w.addEventListener('keydown', function () {
-    if (dotScans < 30 && d.documentElement.className.indexOf('ytaf-remove-borders') !== -1) setTimeout(scanDots, 500);
+    if (dotScans >= 30 || d.documentElement.className.indexOf('ytaf-remove-borders') === -1) return;
+    clearTimeout(dotTimer); dotTimer = setTimeout(scanDots, 600);
   }, true);
   var GLASS_BTN = ['.JNVg0c', '.WqNcAe', '.sWjjxf'];
   (function () {
@@ -1579,12 +1582,14 @@
     function tick() {
       var ok = false;
       timer = null;
+      if (!idle()) { timer = setTimeout(tick, 300); return; }
       try { ok = draw(); } catch (e) { stats.chap = 'Fehler'; }
       miss = ok ? 0 : miss + 1;
       if (miss < 3) timer = setTimeout(tick, ok ? 1000 : 500);
       else if (marked.length) paint([]);
     }
     function kick() { miss = 0; if (!timer) timer = setTimeout(tick, 250); }
+    function idle() { return Date.now() - lastKey >= 600; }
     w.addEventListener('keydown', kick, true);
     ['pause', 'play', 'seeked'].forEach(function (n) { d.addEventListener(n, function (e) { if (isVid(e)) kick(); }, true); });
   })();
