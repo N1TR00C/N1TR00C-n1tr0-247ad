@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.67 */
+/* N1TR0 YouTube lite v0.7.68 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -1150,9 +1150,15 @@
   w.__n1troStats = stats;
   // N1TR0: ausgelassene Bilder zaehlen, getrennt danach, was gerade laeuft
   var fr = { src: '', t: -1, d: 0, c: null, run: 0, best: 0 }, lastBig = 0, lastFull = 0;
+  // Wie der YouTube-Player: aeltere TV-Browser kennen nur die webkit-Zaehler
+  function frameCount(v) {
+    if (typeof v.getVideoPlaybackQuality === 'function') return v.getVideoPlaybackQuality();
+    if (typeof v.webkitDecodedFrameCount !== 'number') return null;
+    return { totalVideoFrames: v.webkitDecodedFrameCount, droppedVideoFrames: v.webkitDroppedFrameCount || 0 };
+  }
   function frameTick() {
-    var v = n1MainVideo(), q = v && v.getVideoPlaybackQuality && v.getVideoPlaybackQuality();
-    if (!q) return;
+    var v = n1MainVideo(), q = v && frameCount(v);
+    if (!q) { if (v) fr.none = true; return; }
     var id = (v.currentSrc || v.src) + '|' + v.videoWidth, t = q.totalVideoFrames, dr = q.droppedVideoFrames, now = Date.now();
     if (id !== fr.src) { fr.src = id; fr.t = -1; fr.run = fr.best = 0; fr.c = { ruhig: [0, 0], laden: [0, 0], paket: [0, 0], voll: [0, 0], taste: [0, 0] }; }
     if (fr.t >= 0 && t > fr.t && dr >= fr.d && !v.paused && !v.seeking) {
@@ -1164,7 +1170,7 @@
     fr.t = t; fr.d = dr;
   }
   function frText() {
-    if (!fr.c) return '-';
+    if (!fr.c) return fr.none ? 'Browser liefert keine Zahlen' : '-';
     return ['ruhig', 'laden', 'paket', 'voll', 'taste'].map(function (k) {
       var c = fr.c[k];
       return k + ' ' + (c[0] ? (c[1] / c[0] * 100).toFixed(1) + '% (' + c[1] + '/' + c[0] + ')' : '-');
