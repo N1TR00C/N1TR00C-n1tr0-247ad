@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.68 */
+/* N1TR0 YouTube lite v0.7.69 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -164,6 +164,36 @@
       x.ontimeout = function () { if (!reqs[m.id]) return; delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'timeout' }); };
       try { x.send(m.b == null ? null : m.b); } catch (err) { delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'error', msg: String(err) }); }
     }
+    // Videodaten schon waehrend des Ladens weiterreichen, gebuendelt zu rund 256 KB
+    function streamReq(m) {
+      var st = { rd: null, off: false, list: [], n: 0, timer: 0 };
+      reqs[m.id] = { abort: function () { st.off = true; clearTimeout(st.timer); try { if (st.rd) st.rd.cancel().catch(function () {}); } catch (x) {} } };
+      function flush() {
+        clearTimeout(st.timer); st.timer = 0;
+        if (!st.n || st.off) return;
+        var u = new Uint8Array(st.n), o = 0;
+        for (var i = 0; i < st.list.length; i++) { u.set(st.list[i], o); o += st.list[i].length; }
+        st.list = []; st.n = 0;
+        post({ n1r: 1, id: m.id, t: 'chunk', r: u.buffer }, [u.buffer]);
+      }
+      function fail(err) { if (st.off) return; flush(); delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'serror', msg: String(err) }); }
+      function pump() {
+        st.rd.read().then(function (v) {
+          if (st.off) return;
+          if (v.done) { flush(); delete reqs[m.id]; post({ n1r: 1, id: m.id, t: 'send' }); return; }
+          st.list.push(v.value); st.n += v.value.length;
+          if (st.n >= 262144) flush(); else if (!st.timer) st.timer = setTimeout(flush, 150);
+          pump();
+        }).catch(fail);
+      }
+      fetch(m.url, { method: 'POST', body: m.b, credentials: 'include', cache: 'no-store' }).then(function (r) {
+        if (st.off) { try { r.body.cancel().catch(function () {}); } catch (x) {} return; }
+        var hd = ''; r.headers.forEach(function (v, k) { hd += k + ': ' + v + '\r\n'; });
+        st.rd = r.body.getReader();
+        post({ n1r: 1, id: m.id, t: 'shead', status: r.status, hd: hd });
+        pump();
+      }).catch(fail);
+    }
     window.addEventListener('message', function (e) {
       if (e.source !== parent) return;
       var m = e.data;
@@ -172,7 +202,7 @@
         var a = reqs[m.id]; if (a) { delete reqs[m.id]; try { a.abort(); } catch (x) {} }
         return;
       }
-      if (m.t === 'req') xhrReq(m);
+      if (m.t === 'req') xhrReq(m); else if (m.t === 'sreq') streamReq(m);
     });
     post({ n1r: 1, t: 'ready' });
   }
@@ -211,6 +241,7 @@
       for (var i = 0; i < q.length; i++) relayPost(q[i][0], q[i][1]);
       return;
     }
+    if (streams[m.id]) { streams[m.id](m); return; }
     var fx = relayPending[m.id];
     if (!fx) return;
     if (m.t === 'head') fx._head(m.status, m.st, m.hd, m.url);
@@ -218,6 +249,63 @@
     else if (m.t === 'done') { delete relayPending[m.id]; fx._done(m.status, m.st, m.hd, m.url, m.r); }
     else if (m.t === 'error' || m.t === 'timeout') { delete relayPending[m.id]; fx._fail(m.t); }
   }, false);
+  // N1TR0: fliessendes Laden. Kam nach zwei Starts damit kein Bild, bleibt es fuer diese Version aus.
+  var streams = {}, STREAM_KEY = 'n1tro-stream-0.7.69', streamTry = 0;
+  try { streamTry = +localStorage.getItem(STREAM_KEY) || 0; } catch (e) {}
+  var STREAM = streamTry < 2 && typeof w.fetch === 'function' && !!w.ReadableStream && !!w.Request && !!w.Response && 'body' in w.Response.prototype;
+  stats.sm = STREAM ? 'bereit' : streamTry >= 2 ? 'aus (kein Bild)' : 'nicht moeglich'; stats.smN = 0; stats.smReq = 0; stats.smErr = 0;
+  function streamMark(n) { streamTry = n; try { localStorage.setItem(STREAM_KEY, String(n)); } catch (e) {} }
+  function streamFetch(req, fallback) {
+    return new Promise(function (resolve, reject) {
+      req.clone().arrayBuffer().then(function (body) {
+        var id = ++relaySeq, q = [], wait = null, over = false, err = null, head = false, bytes = 0;
+        var md = { _viaFetch: true, _m: 'POST' };
+        if (!stats.smReq++) {
+          streamMark(streamTry + 1);
+          var chk = setInterval(function () { var v = n1MainVideo(); if (v && v.currentTime > 1 && stats.smN) { clearInterval(chk); streamMark(0); } }, 1000);
+        }
+        if (showInfo) mediaStart(md);
+        function settle() {
+          if (!wait) return;
+          var p = wait;
+          if (q.length) { wait = null; p[0]({ done: false, value: q.shift() }); }
+          else if (err) { wait = null; p[1](err); }
+          else if (over) { wait = null; p[0]({ done: true, value: undefined }); }
+        }
+        function stop() {
+          if (!over && !err) { delete streams[id]; relayPost({ n1r: 1, t: 'abort', id: id }); mediaEnd(md, 0, false, 'abort'); }
+          over = true; q = []; settle();
+          return Promise.resolve();
+        }
+        streams[id] = function (m) {
+          if (m.t === 'shead') {
+            head = true;
+            if (md._media) md._media.th = Date.now();
+            var hs = rawToHeaders(m.hd), used = false;
+            resolve({
+              ok: m.status >= 200 && m.status < 300, status: m.status, statusText: '', headers: hs, url: req.url,
+              body: {
+                cancel: stop,
+                getReader: function (o) {
+                  if (o && o.mode) throw new TypeError('byob');
+                  if (used) throw new TypeError('locked');
+                  used = true;
+                  return { cancel: stop, releaseLock: function () {}, read: function () { return new Promise(function (a, b) { wait = [a, b]; settle(); }); } };
+                }
+              }
+            });
+          } else if (m.t === 'chunk') { stats.smN++; bytes += m.r.byteLength; q.push(new Uint8Array(m.r)); settle(); }
+          else if (m.t === 'send') { delete streams[id]; over = true; mediaEnd(md, bytes, true); settle(); }
+          else if (m.t === 'serror') {
+            delete streams[id]; stats.smErr++; err = new TypeError('Failed to fetch');
+            mediaEnd(md, 0, false, 'Netzfehler');
+            if (head) settle(); else fallback().then(resolve, reject);
+          }
+        };
+        relayPost({ n1r: 1, t: 'sreq', id: id, url: mapUrl(req.url, true), b: body });
+      }).catch(function () { fallback().then(resolve, reject); });
+    });
+  }
   startRelay();
   setTimeout(function () { if (!relayReady) stats.relay = 'NICHT bereit'; }, 8000);
   var MEDIA_RE = /googlevideo\.com\/videoplayback/i, mediaLog = [], mediaActive = 0, mediaMaxPar = 0;
@@ -507,7 +595,14 @@
     return hs;
   }
   if (NativeResponse) {
+    var fetchFull;
     w.fetch = function (input, init) {
+      if (w.__n1Stream && !init && input instanceof NativeRequest && input.method === 'POST' && MEDIA_RE.test(input.url)) {
+        return streamFetch(input, function () { return fetchFull(input); });
+      }
+      return fetchFull(input, init);
+    };
+    fetchFull = function (input, init) {
       init = init || {};
       return new Promise(function (resolve, reject) {
         var url, method = 'GET', headers = [], bodyP = null, signal = init.signal;
@@ -953,6 +1048,15 @@
     for (var i = 0; i < edits.length; i++) js = js.slice(0, edits[i][0]) + edits[i][2]() + js.slice(edits[i][0] + edits[i][1].length);
     return js;
   }
+  // Player auf fliessendes Laden stellen; SABR bleibt dabei genauso erlaubt wie ohne
+  function patchStream(js) {
+    var V = '"html5_enable_sabr_vod_streaming_xhr"', VN = '"html5_enable_sabr_vod_non_streaming_xhr"';
+    var out = swapOne(js, '!window.ReadableStream||!window.AbortController', /=([\w$]+\(\)\?!0:!\(typeof window\.fetch!=="function"\|\|!window\.ReadableStream\|\|!window\.AbortController)/, 80, 60, function (all, rest) {
+      return '=window.__n1Stream?!0:' + rest;
+    });
+    out = out && swapOne(out, 'a.L(' + V + ')', /a\.L\("html5_enable_sabr_vod_streaming_xhr"\)/, 0, 60, function (all) { return '(' + all + '||a.L(' + VN + '))'; });
+    return out && swapOne(out, '"html5_enable_sabr_live_non_streaming_xhr"', /&&![\w$]+&&(a\.L\("html5_enable_sabr_live_non_streaming_xhr"\))/, 30, 60, function (all, l) { return '&&' + l; });
+  }
   var PERF_OLD = '.L("html5_disable_performance_downgrade")';
   function patchPerf(js) {
     var i = js.indexOf(PERF_OLD);
@@ -962,6 +1066,12 @@
   function patchPlayerJs(js) {
     var out = js, r;
     lastPatch = { buf: false, loud: false, quota: false, perf: false };
+    if (STREAM) {
+      r = patchStream(out);
+      if (r) out = r;
+      w.__n1Stream = !!r;
+      stats.sm = r ? 'an' : 'Stelle nicht gefunden';
+    }
     if ((r = patchPerf(out))) { out = r; lastPatch.perf = true; }
     stats.perfP = lastPatch.perf ? 'aus' : 'Stelle nicht gefunden';
     if (BUF_BYTES && (r = patchBuf(out))) { out = r; lastPatch.buf = true; }
@@ -985,6 +1095,7 @@
     if (LOUD_OFF) stats.loudP = 'laedt';
     function plain(why) {
       if (done) return;
+      w.__n1Stream = false;
       done = true;
       if (BUF_BYTES) stats.buf = why + ' -> Standard';
       if (LOUD_OFF) stats.loudP = why + ' -> Sperre';
@@ -1402,6 +1513,7 @@
       '\nStocker ' + vd.stall + ' | Standbild ' + vd.freeze + ' | Speicher voll ' + stats.quota + ' (abgewartet ' + stats.qEp + 'x' + (stats.qGive + stats.qStuck ? ', erfolglos ' + (stats.qGive + stats.qStuck) : '') + ')' +
       ' | langsamste ' + (stats.slow ? (stats.slow / 1000).toFixed(1) + ' s' : '-') +
       '\nAusgelassen: ' + frText() + ' | ' + (stats.k4v || '-') +
+      '\nFliessend laden: ' + stats.sm + ' | Anfragen ' + stats.smReq + ' | Stuecke ' + stats.smN + (stats.smErr ? ' | Fehler ' + stats.smErr : '') +
       '\nPakete: ' + (stats.pk === 'an' ? 'Aufteilung an' : 'Aufteilung aus') + ' | groesstes ' + (stats.pkMax / 1048576).toFixed(1) + ' MB | geteilt ' + stats.pkN +
       'x | auf Platz gewartet ' + stats.pkWait + 'x (max ' + (stats.pkWaitMax / 1000).toFixed(1) + ' s)' + (stats.pkGive ? ' | aufgegeben ' + stats.pkGive + 'x' : '') +
       '\nTasten: nachgeholt ' + stats.kLost + ', gesperrt ' + stats.kLock + ' | Haenger ' + (stats.lag || 0) + ' ms' + (stats.lagAt ? ' (' + stats.lagAt + ')' : '') +
