@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.65 */
+/* N1TR0 YouTube lite v0.7.66 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -575,6 +575,8 @@
   }
   var PIXEL = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
   function imgMap(v) {
+    // Absolute thumbnail URLs already point at the image CDN.
+    if (typeof v === 'string' && v.lastIndexOf('https://i.ytimg.com/', 0) === 0) return v;
     var m = typeof v === 'string' ? mapUrl(v, false) : v;
     if (histKind(m)) { sendHistory('GET', m, null, true); return PIXEL; }
     return m;
@@ -1302,7 +1304,7 @@
   var DOT_KEY = 'n1tro-dotbg-v1', DOT_FIXED = ['.QFqCxd:before'];
   var dotSel = [];
   try { dotSel = JSON.parse(localStorage.getItem(DOT_KEY) || '[]') || []; } catch (e) { dotSel = []; }
-  var dotStyle = null, dotScans = 0, dotLast = 0;
+  var dotStyle = null, dotScans = 0, dotLast = 0, dotTimer = null, dotDue = 0;
   function applyDots() {
     var all = DOT_FIXED.concat(dotSel);
     if (!dotStyle) {
@@ -1331,9 +1333,11 @@
     return hit;
   }
   function scanDots() {
+    dotTimer = null;
     var root = d.documentElement;
-    if (!root || root.className.indexOf('ytaf-remove-borders') === -1 || !d.body || dotScans >= 30) return;
+    if (!root || root.className.indexOf('ytaf-remove-borders') === -1 || !d.body || d.hidden || dotScans >= 30) return;
     var now = Date.now();
+    if (dotDue > now && dotDue - now <= 500) { dotTimer = setTimeout(scanDots, dotDue - now); return; }
     if (now - dotLast < 1500) return;
     if (d.querySelector('.QFqCxd')) { dotScans = 30; return; }
     dotLast = now; dotScans++;
@@ -1351,7 +1355,10 @@
   }
   applyDots();
   w.addEventListener('keydown', function () {
-    if (dotScans < 30 && d.documentElement.className.indexOf('ytaf-remove-borders') !== -1) setTimeout(scanDots, 500);
+    // Let navigation settle before looking for newly rendered separators.
+    if (dotScans >= 30 || (!dotTimer && d.documentElement.className.indexOf('ytaf-remove-borders') === -1)) return;
+    dotDue = Date.now() + 500;
+    if (!dotTimer && dotDue - dotLast >= 1500) dotTimer = setTimeout(scanDots, 500);
   }, true);
   var GLASS_BTN = ['.JNVg0c', '.WqNcAe', '.sWjjxf'];
   (function () {
@@ -1400,7 +1407,7 @@
   })();
   (function () {
     var TRACK = 'ytlr-multi-markers-player-bar-renderer [idomkey="progress-bar"]', DARK = 'rgba(0,0,0,.3)';
-    var timer = null, miss = 0, marked = [];
+    var timer = null, miss = 0, marked = [], layer = null, track = null;
     var st = d.createElement('style');
     st.id = 'n1tro-chapbuf';
     st.textContent = TRACK + '::after{content:"";position:absolute;left:0;right:0;top:var(--n1t,0);height:var(--n1h,0);' +
@@ -1409,80 +1416,124 @@
     stats.chap = '-';
     function put(t, k, v) { if (t.style.getPropertyValue(k) !== v) t.style.setProperty(k, v); }
     function shown(el) {
-      if (w.getComputedStyle(el).visibility === 'hidden') return false;
+      if (el.closest('.zylon-hidden,[hidden]')) return false;
       for (var i = 0; el && el !== d.body && i < 12; i++, el = el.parentElement) {
-        if (el.classList.contains('zylon-hidden') || +w.getComputedStyle(el).opacity < 0.05) return false;
+        var s = w.getComputedStyle(el);
+        if ((!i && s.visibility === 'hidden') || s.display === 'none' || +s.opacity < 0.05) return false;
       }
       return true;
     }
     function solid(c) { return c && c !== 'transparent' && !/,\s*0\)$/.test(c); }
     function grey(chap, cr, x1, x2) {
-      var hit = null, all = [chap].concat([].slice.call(chap.getElementsByTagName('*'), 0, 16));
-      for (var i = 0; i < all.length; i++) {
-        var r = all[i].getBoundingClientRect();
+      var hit = null, all = chap.getElementsByTagName('*'), max = Math.min(all.length, 16);
+      for (var i = -1; i < max; i++) {
+        var el = i < 0 ? chap : all[i], r = i < 0 ? cr : el.getBoundingClientRect();
         if (!r.height || r.left > x1 + 6 || r.right < cr.right - 2 || r.right < x2 - 2) continue;
-        var c = w.getComputedStyle(all[i]);
-        if (solid(c.backgroundColor) && !(r.width < r.height * 1.3 && /%|[1-9]\dpx/.test(c.borderTopLeftRadius))) hit = { el: all[i], r: r };
+        var c = w.getComputedStyle(el);
+        if (solid(c.backgroundColor) && !(r.width < r.height * 1.3 && /%|[1-9]\dpx/.test(c.borderTopLeftRadius))) hit = { el: el, r: r };
       }
       return hit;
     }
-    function over(t, stops, last) {
+    function clearLayer() {
+      if (layer) { put(layer, '--n1b', 'none'); layer = null; }
+    }
+    function over(t, box, stops, last) {
       if (stops.length) {
-        var box = t.getBoundingClientRect(), g = grey(last.el, last.r, last.r.left, last.r.right), r = g ? g.r : last.r;
-        if (w.getComputedStyle(t).position === 'static') t.style.position = 'relative';
+        var g = grey(last.el, last.r, last.r.left, last.r.right), r = g ? g.r : last.r;
+        var relative = w.getComputedStyle(t).position === 'static';
+        if (layer !== t) { clearLayer(); layer = t; }
+        if (relative) t.style.position = 'relative';
         put(t, '--n1t', Math.round(r.top - box.top) + 'px');
         put(t, '--n1h', Math.round(r.height) + 'px');
-      }
-      put(t, '--n1b', stops.length ? 'linear-gradient(to right,' + stops.join(',') + ')' : 'none');
+        put(t, '--n1b', 'linear-gradient(to right,' + stops.join(',') + ')');
+      } else clearLayer();
     }
     function band(a, b) { return 'transparent ' + a + ',' + DARK + ' ' + a + ',' + DARK + ' ' + b + ',transparent ' + b; }
     function paint(list) {
-      marked.forEach(function (el) {
-        if (!list.some(function (p) { return p.el === el; })) el.style.removeProperty('background-image');
-      });
-      list.forEach(function (p) {
-        if (p.el.__n1b !== p.bg || !p.el.style.backgroundImage) { p.el.__n1b = p.bg; p.el.style.setProperty('background-image', p.bg, 'important'); }
-      });
-      marked = list.map(function (p) { return p.el; });
+      var i, p, el;
+      for (i = 0; i < list.length; i++) list[i].el.__n1keep = true;
+      for (i = 0; i < marked.length; i++) {
+        el = marked[i];
+        if (!el.__n1keep) { el.style.removeProperty('background-image'); el.__n1b = ''; }
+      }
+      marked.length = 0;
+      for (i = 0; i < list.length; i++) {
+        p = list[i]; el = p.el;
+        el.__n1keep = false;
+        if (el.__n1b !== p.bg || !el.style.backgroundImage) { el.__n1b = p.bg; el.style.setProperty('background-image', p.bg, 'important'); }
+        marked.push(el);
+      }
     }
-    var edgeEl = null;
+    var edgeEl = null, edgeMiss = null;
     function edgeOk(el, r, x, h, ch) {
       if (!r.width || !r.height || Math.abs(r.right - x) > 30) return false;
-      if (r.height > Math.max(h, 4) * 1.5 || ch.some(function (c) { return Math.abs(c.r.right - r.right) < 1; })) return false;
+      if (r.height > Math.max(h, 4) * 1.5) return false;
+      for (var i = 0; i < ch.length; i++) if (Math.abs(ch[i].r.right - r.right) < 1) return false;
       var c = w.getComputedStyle(el);
       if (+c.opacity < 0.05 || c.visibility === 'hidden' || !(solid(c.backgroundColor) || c.backgroundImage !== 'none')) return false;
       return !(r.width < r.height * 1.3 && /%|[1-9]\dpx/.test(c.borderTopLeftRadius));
     }
-    function edge(t, ch, x) {
-      if (edgeEl && edgeEl.isConnected) {
+    function edge(t, ch, x, focus) {
+      var box = t.closest('ytlr-multi-markers-player-bar-renderer') || t, h = ch[0].r.height;
+      if (edgeEl && box.contains(edgeEl)) {
         var er = edgeEl.getBoundingClientRect();
-        if (Math.abs(er.right - x) <= 4 && edgeOk(edgeEl, er, x, ch[0].r.height, ch)) return er.right;
+        if (Math.abs(er.right - x) <= 4 && edgeOk(edgeEl, er, x, h, ch)) return er.right;
       }
       edgeEl = null;
-      var box = t.closest('ytlr-multi-markers-player-bar-renderer') || t, all = box.getElementsByTagName('*');
-      var best = -1, max = Math.min(all.length, 400), h = ch[0].r.height;
-      for (var i = 0; i < max; i++) {
+      var all = box.getElementsByTagName('*'), count = all.length, best = -1, max = Math.min(count, 400);
+      var i = 0, m = edgeMiss;
+      while (i + 1 < ch.length && x > ch[i].r.right) i++;
+      var here = ch[i];
+      // Some layouts have no separate played edge. Use the existing time-based
+      // position between probes, invalidating on track, chapter or focus changes.
+      if (m && m.track === t && m.chapter === here.el && m.count === count && m.focus === focus &&
+          m.left === here.r.left && m.right === here.r.right && m.h === h && m.leftTicks > 0) {
+        m.leftTicks--;
+        return -1;
+      }
+      edgeMiss = null;
+      for (i = 0; i < max; i++) {
+        if (all[i] === t || all[i].parentElement === t && String(all[i].getAttribute('idomkey')).indexOf('chapter-') === 0) continue;
         var r = all[i].getBoundingClientRect(), off = Math.abs(r.right - x);
         if (best >= 0 && off >= Math.abs(best - x) || !edgeOk(all[i], r, x, h, ch)) continue;
         edgeEl = all[i];
         best = r.right;
+        if (!off) break;
       }
+      if (!edgeEl) edgeMiss = { track: t, chapter: here.el, count: count, focus: focus,
+        left: here.r.left, right: here.r.right, h: h, leftTicks: 3 };
       return best;
     }
     function draw() {
-      var t = d.querySelector(TRACK), v = n1MainVideo(), ch = [], list = [], stops = [], i, r;
-      if (!t || !v || !(v.duration > 0 && isFinite(v.duration))) return false;
-      for (i = 0; i < t.children.length; i++) {
-        if (String(t.children[i].getAttribute('idomkey')).indexOf('chapter-') !== 0) continue;
-        r = t.children[i].getBoundingClientRect();
-        if (r.width > 0) ch.push({ el: t.children[i], r: r });
+      if (d.hidden) return false;
+      var t = track && track.isConnected && track.matches && track.matches(TRACK) ? track : d.querySelector(TRACK);
+      if (!t || t.children.length < 2) return false;
+      // Check markup first. Ordinary progress bars need no layout reads at all.
+      var children = t.children, i, r, el, first = -1;
+      for (i = 0; i < children.length; i++) {
+        if (String(children[i].getAttribute('idomkey')).indexOf('chapter-') !== 0) continue;
+        if (first >= 0) break;
+        first = i;
       }
-      if (ch.length < 2 || !shown(t)) { over(t, []); return false; }
-      var left = t.getBoundingClientRect().left, x0 = ch[0].r.left, pps = (ch[ch.length - 1].r.right - x0) / v.duration;
-      var foc = t.classList.contains('zylon-focus') || t.querySelector('.zylon-focus') || t.parentElement.closest('.zylon-focus');
-      var xs = x0 + v.currentTime * pps, e = edge(t, ch, xs);
+      if (i === children.length || !shown(t)) return false;
+      var v = n1MainVideo(), duration = v && v.duration;
+      if (!(duration > 0 && isFinite(duration))) return false;
+      var ch = [];
+      for (i = first; i < children.length; i++) {
+        el = children[i];
+        if (String(el.getAttribute('idomkey')).indexOf('chapter-') !== 0) continue;
+        r = el.getBoundingClientRect();
+        if (r.width > 0) ch.push({ el: el, r: r });
+      }
+      if (ch.length < 2) return false;
+      track = t;
+      var ahead = aheadOf(v), list = [], stops = [];
+      if (!ahead) { clearLayer(); if (marked.length) paint(list); return true; }
+      var box = t.getBoundingClientRect(), left = box.left, x0 = ch[0].r.left, pps = (ch[ch.length - 1].r.right - x0) / duration;
+      var foc = !!(t.closest('.zylon-focus') || t.querySelector('.zylon-focus'));
+      var xs = x0 + v.currentTime * pps, e = edge(t, ch, xs, foc);
       if (e >= 0) xs = e;
-      var xe = xs + aheadOf(v) * pps;
+      var xe = xs + ahead * pps;
       for (i = 0; i < ch.length; i++) {
         r = ch[i].r;
         var x1 = Math.max(xs, r.left), x2 = Math.min(xe, r.right);
@@ -1496,8 +1547,9 @@
         var p1 = Math.max(0, (x1 - (e >= 0 ? 1 : 10) - g.r.left) / g.r.width * 100), p2 = Math.min(100, (x2 - g.r.left) / g.r.width * 100);
         list.push({ el: g.el, bg: 'linear-gradient(to right,' + band(p1.toFixed(2) + '%', p2.toFixed(2) + '%') + ')' });
       }
+      // Complete the fallback geometry reads before writing chapter backgrounds.
+      over(t, box, stops, ch[ch.length - 1]);
       paint(list);
-      over(t, stops, ch[ch.length - 1]);
       stats.chap = ch.length + ' Kapitel' + (stops.length ? ', darueber' : list.length ? ', im Balken' : '') + (e >= 0 ? ', Kante ok' : ', Kante gerechnet');
       return true;
     }
@@ -1505,16 +1557,22 @@
       var ok = false;
       timer = null;
       try { ok = draw(); } catch (e) { stats.chap = 'Fehler'; }
+      if (!ok) {
+        track = edgeEl = edgeMiss = null;
+        clearLayer();
+        if (marked.length) paint([]);
+      }
       miss = ok ? 0 : miss + 1;
       if (miss < 3) timer = setTimeout(tick, ok ? 1000 : 500);
-      else if (marked.length) paint([]);
     }
     function kick() { miss = 0; if (!timer) timer = setTimeout(tick, 250); }
     w.addEventListener('keydown', kick, true);
-    ['pause', 'play', 'seeked'].forEach(function (n) { d.addEventListener(n, function (e) { if (isVid(e)) kick(); }, true); });
+    ['pause', 'play', 'seeked'].forEach(function (n) { d.addEventListener(n, function (e) {
+      if (isVid(e)) { edgeMiss = null; kick(); }
+    }, true); });
   })();
   (function () {
-    var root = d.documentElement, on = false, k4 = false, hdr = false, sel = '', timer = null, tries = 0, urls = [];
+    var root = d.documentElement, on = false, k4 = false, hdr = false, sel = '', timer = null, tries = 0, urls = [], checked = 0;
     var NAME = '[idomkey="TRANSPORT_CONTROLS_BUTTON_TYPE_PLAYBACK_SETTINGS"]';
     var st = d.createElement('style');
     st.id = 'n1tro-4k';
@@ -1557,7 +1615,7 @@
       if (!g) return false;
       var ic = g.querySelector('yt-icon');
       if (ic) { g = ic; q += ' yt-icon'; how += '+Symbol'; }
-      var pos = w.getComputedStyle(g).position, r = g.getBoundingClientRect();
+      var pos = w.getComputedStyle(g).position, r = showInfo ? g.getBoundingClientRect() : null;
       sel = q;
       st.textContent = (pos === 'absolute' || pos === 'fixed' ? '' : 'html.n1tro-4k ' + q + ',html.n1tro-hdr ' + q + '{position:relative!important}\n') +
         'html.n1tro-4k ' + q + '::after,html.n1tro-hdr ' + q + '::after{content:"4K"!important;display:block;' +
@@ -1565,7 +1623,7 @@
         'background:#d80000;color:#fff;font:bold 14px/16px Roboto,Arial,sans-serif;padding:0;border-radius:4px;letter-spacing:0;word-spacing:-1px;text-indent:0;white-space:nowrap}\n' +
         'html.n1tro-hdr ' + q + '::after{content:"HDR"!important;width:34px;margin-left:-17px}\n' +
         'html.n1tro-4k.n1tro-hdr ' + q + '::after{content:"4K HDR"!important;width:52px;margin-left:-26px}';
-      stats.k4 = 'an (' + how + ', ' + pos + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ')';
+      stats.k4 = 'an (' + how + ', ' + pos + (r ? ' ' + Math.round(r.width) + 'x' + Math.round(r.height) : '') + ')';
       return true;
     }
     function look() {
@@ -1593,6 +1651,12 @@
     d.addEventListener('resize', ev, true);
     d.addEventListener('loadedmetadata', ev, true);
     d.addEventListener('emptied', ev, true);
-    w.addEventListener('keydown', function () { check(n1MainVideo()); }, true);
+    // Resize and media events still update the badge immediately.
+    w.addEventListener('keydown', function () {
+      var now = Date.now();
+      if (now >= checked && now - checked < 750) return;
+      checked = now;
+      check(n1MainVideo());
+    }, true);
   })();
 })(window, document);
