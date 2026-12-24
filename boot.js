@@ -1,4 +1,4 @@
-/* N1TR0 YouTube lite v0.7.64 */
+/* N1TR0 YouTube lite v0.7.65 */
 (function (w, d) {
   'use strict';
   if (w.__N1TR0_BOOTED__) return;
@@ -18,7 +18,7 @@
   try { delete w.AbortController; } catch (e) {}
   try { if (w.AbortController) w.AbortController = undefined; } catch (e) {}
   stats.xhrMode = !w.AbortController;
-  var hist = { ok: 0, fail: 0 };
+  var hist = { ok: 0, fail: 0, player: false };
   var NativeXHR = w.XMLHttpRequest;
   var nOpen = NativeXHR.prototype.open;
   var nSetHeader = NativeXHR.prototype.setRequestHeader;
@@ -129,6 +129,7 @@
       return JSON.stringify(j);
     } catch (e) { return body; }
   }
+  // Nur als Rueckfall fuer nicht erkannte Player-Versionen.
   var HIST_TTL = 10 * 60 * 1000;
   var bearer = null, bearerAt = 0;
   var AUTH_SRC = /^https:\/\/www\.youtube\.com\/youtubei\/v1\/(browse|next|player)(\?|$)/;
@@ -137,10 +138,10 @@
     return m ? m[1] : null;
   }
   function captureAuth(url, value) {
-    if (!AUTH_SRC.test(url || '')) return;
+    if (hist.player || !AUTH_SRC.test(url || '')) return;
     if (typeof value === 'string' && /^Bearer [^\s]{16,8192}$/i.test(value)) { bearer = value; bearerAt = Date.now(); }
   }
-  function currentBearer() { return bearer && Date.now() - bearerAt < HIST_TTL ? bearer : null; }
+  function currentBearer() { return !hist.player && bearer && Date.now() - bearerAt < HIST_TTL ? bearer : null; }
   function relayMain() {
     'use strict';
     var reqs = {};
@@ -342,8 +343,9 @@
     if (this.readyState !== 1) throw new Error('InvalidStateError');
     body = patchBody(this._u, body);
     var hk = histKind(this._u);
-    if (hk && !this._histPublic && !this._auth && currentBearer()) {
-      this._h.push(['Authorization', currentBearer()]);
+    var session = hk && !this._histPublic && !this._auth && currentBearer();
+    if (session) {
+      this._h.push(['Authorization', session]);
       this._histAdded = true;
     }
     this._body = body;
@@ -959,6 +961,27 @@
     if (i < 0 || js.indexOf(PERF_OLD, i + 1) !== -1) return null;
     return js.slice(0, i) + PERF_OLD + '||!0' + js.slice(i + PERF_OLD.length);
   }
+  // Der TV-Player fragt seine aktuelle Sitzung bereits fuer jede Meldung ab.
+  // Fuer die Anfrageoptionen die zwei lokalen Relay-Pfade benutzen. Die echte
+  // Ziel-URL, Zeiten, Segmente und das final-Flag erzeugt weiterhin der Player.
+  function patchHistory(js) {
+    if (!w.location || w.location.protocol !== 'https:') return null;
+    var marker = '.accessToken).then(', i = js.indexOf(marker);
+    if (i < 0 || js.indexOf(marker, i + 1) !== -1) return null;
+    var start = Math.max(0, i - 130);
+    var part = js.slice(start, i + 180);
+    var m = /return [\w$]+\(([\w$]+)\.([\w$]+),\1\.accessToken\)\.then\(function\(([\w$]+)\)\{return ([\w$]+)\(\1\.uri,\1\.\2,\1\.pageId,[\w$]+,\3,[\w$]+\)\}\)/.exec(part);
+    if (!m || part.indexOf('.sendVisitorIdHeader?') < 0) return null;
+    var fn = js.indexOf('function ' + m[4] + '(');
+    if (fn < 0) return null;
+    var builder = js.slice(fn, fn + 1300);
+    if (builder.indexOf('"X-Goog-PageId"') < 0 || builder.indexOf('.Authorization="Bearer "+') < 0) return null;
+    var uri = m[1] + '.uri';
+    var path = '(' + uri + '==="//www.youtube.com/api/stats/watchtime"?"/api/stats/watchtime":' +
+      uri + '==="//www.youtube.com/api/stats/playback"?"/api/stats/playback":' + uri + ')';
+    var at = start + m.index + m[0].indexOf(uri + ',');
+    return js.slice(0, at) + path + js.slice(at + uri.length);
+  }
   function patchPlayerJs(js) {
     var out = js, r;
     lastPatch = { buf: false, loud: false, quota: false, perf: false };
@@ -976,7 +999,8 @@
     stats.swapP = lastPatch.swap ? 'an' : 'Stelle nicht gefunden';
     stats.autoP = lastPatch.autoSize ? (lastPatch.autoFormats ? 'bis 4K' : 'Fenster 4K') : 'Stelle nicht gefunden';
     stats.quotaP = lastPatch.quota ? 'abwarten' : 'Stelle nicht gefunden';
-    return (lastPatch.buf || lastPatch.loud || lastPatch.quota || lastPatch.perf || lastPatch.autoSize || lastPatch.audioOnly) ? out : null;
+    if ((r = patchHistory(out))) { out = r; lastPatch.history = true; }
+    return (lastPatch.history || lastPatch.buf || lastPatch.loud || lastPatch.quota || lastPatch.perf || lastPatch.autoSize || lastPatch.audioOnly) ? out : null;
   }
   w.__n1troPatchPlayerJs = patchPlayerJs;
   function loadPatchedPlayer(el, url, set) {
@@ -1005,6 +1029,10 @@
       try { blobUrl = URL.createObjectURL(new Blob([out], { type: 'text/javascript' })); } catch (e) { plain('Blob-Fehler'); return; }
       out = null;
       done = true;
+      // Vor dem ersten Aufruf des Players auch bei Gastbetrieb keine alte
+      // Sitzung anhaengen.
+      hist.player = !!lp.history;
+      if (hist.player) { bearer = null; bearerAt = 0; }
       el.addEventListener('load', function () {
         if (BUF_BYTES) stats.buf = lp.buf ? Math.round(BUF_BYTES / 1048576) + ' MB aktiv' : 'Stelle nicht gefunden -> Standard';
         if (LOUD_OFF) { loudPatched = lp.loud; stats.loudP = lp.loud ? 'Player 100 %' : 'Stelle nicht gefunden -> Sperre'; }
